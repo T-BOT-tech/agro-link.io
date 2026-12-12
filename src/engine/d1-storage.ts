@@ -41,6 +41,23 @@ export class D1Storage implements DeliveryLogStore, IdentityLinkStore {
     ).run();
   }
 
+  async isProviderCoolingDown(provider: "resend" | "brevo"): Promise<boolean> {
+    const row = await this.db.prepare(
+      "SELECT cooldown_until > unixepoch() AS cooling FROM provider_cooldowns WHERE provider = ?"
+    ).bind(provider).first<{ cooling: number }>();
+    return row?.cooling === 1;
+  }
+
+  async tripProviderCooldown(provider: "resend" | "brevo", seconds: number): Promise<void> {
+    await this.db.prepare(
+      `INSERT INTO provider_cooldowns (provider, cooldown_until, updated_at)
+       VALUES (?, unixepoch() + ?, unixepoch())
+       ON CONFLICT(provider) DO UPDATE SET
+         cooldown_until = MAX(provider_cooldowns.cooldown_until, excluded.cooldown_until),
+         updated_at = unixepoch()`
+    ).bind(provider, Math.max(1, Math.floor(seconds))).run();
+  }
+
   async findIdentityLink(issuer: string, subject: string): Promise<IdentityLink | null> {
     const row = await this.db.prepare(
       `SELECT issuer, subject, external_identity_id
