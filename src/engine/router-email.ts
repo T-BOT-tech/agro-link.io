@@ -86,11 +86,7 @@ export class ResendBrevoEmailRouter implements EmailRouter {
       }
 
       await this.writeLog(provider, recipientRef, "failed", status, errorCode);
-
-      // 400/422 and all other unlisted statuses are terminal.
       if (!shouldFailover(status, !attempt.response)) return lastResult;
-
-      // Retryable provider faults open a persistent cooldown, then cascade.
       await this.logs.tripProviderCooldown(provider, this.config.cooldownSeconds ?? 60);
     }
 
@@ -151,9 +147,12 @@ export class ResendBrevoEmailRouter implements EmailRouter {
 
   private async recipientReference(email: string): Promise<string> {
     if (!this.config.zeroPiiLogging) return email.toLowerCase();
+    const keyBytes = decodeBase64(this.config.hmacSaltBase64);
+    const keyBuffer = new ArrayBuffer(keyBytes.byteLength);
+    new Uint8Array(keyBuffer).set(keyBytes);
     const key = await crypto.subtle.importKey(
       "raw",
-      decodeBase64(this.config.hmacSaltBase64),
+      keyBuffer,
       { name: "HMAC", hash: "SHA-256" },
       false,
       ["sign"]
