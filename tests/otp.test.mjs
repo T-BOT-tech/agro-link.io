@@ -207,12 +207,12 @@ test("ambiguous provider outcome is retained conservatively, not rolled back", a
 });
 
 test("concurrent issuance during provider outage reserves and releases exactly one slot", async () => {
-  const { db, service } = setup();
+  const { db, storage } = setup();
   let releaseFirst;
   const gate = new Promise(resolve => { releaseFirst = resolve; });
   let sends = 0;
   const outageService = new OtpService({
-    store: (await setup()).storage,
+    store: storage,
     emailRouter: {
       async send() {
         sends += 1;
