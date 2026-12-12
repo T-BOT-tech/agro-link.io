@@ -48,7 +48,10 @@ export interface OtpChallenge {
 }
 
 export interface OtpChallengeStore {
-  reserveOtpIssue(recipientRef: string, cooldownSeconds: number, hourlyLimit: number): Promise<boolean>;
+  reserveOtpIssue(reservationId: string, recipientRef: string, cooldownSeconds: number, hourlyLimit: number): Promise<boolean>;
+  commitOtpIssueReservation(reservationId: string): Promise<boolean>;
+  releaseOtpIssueReservation(reservationId: string, outcomeCode: string): Promise<boolean>;
+  markOtpIssueReservationUncertain(reservationId: string, outcomeCode: string): Promise<boolean>;
   reserveOtpVerifyAttempt(scope: "recipient" | "ip", identifierRef: string, windowSeconds: number, limit: number): Promise<boolean>;
   createOtpChallenge(challenge: {
     id: string;
@@ -78,6 +81,8 @@ export interface EmailProviderResult {
   accepted: boolean;
   httpStatus: number | null;
   errorCode: string | null;
+  /** True only when every attempted provider definitively rejected delivery, or no provider was attempted. */
+  definitiveFailure?: boolean;
 }
 
 export interface EmailRouter {
