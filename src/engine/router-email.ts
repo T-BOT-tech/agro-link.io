@@ -11,6 +11,7 @@ export interface EmailRouterConfig {
   defaultFrom: string;
   hmacSaltBase64: string;
   zeroPiiLogging: boolean;
+  cooldownSeconds?: number;
 }
 
 type Provider = "resend" | "brevo";
@@ -62,38 +63,42 @@ export class ResendBrevoEmailRouter implements EmailRouter {
     }
 
     const recipientRef = await this.recipientReference(recipient.email);
-    const attempts: Provider[] = ["resend", "brevo"];
-    let finalResult: EmailProviderResult | null = null;
+    const providers: Provider[] = ["resend", "brevo"];
+    let lastResult: EmailProviderResult | null = null;
+    let attempted = false;
 
-    for (const provider of attempts) {
+    for (const provider of providers) {
+      if (await this.logs.isProviderCoolingDown(provider)) continue;
+      attempted = true;
+
       const attempt = await this.attempt(provider, sender, recipient, message);
       const status = attempt.response?.status ?? null;
       const accepted = !!attempt.response?.ok;
+      const errorCode = accepted
+        ? null
+        : attempt.errorCode ?? (status ? `http_${status}` : "network_error");
 
-      finalResult = {
-        provider,
-        accepted,
-        httpStatus: status,
-        errorCode: accepted ? null : attempt.errorCode ?? (status ? `http_${status}` : "network_error")
-      };
+      lastResult = { provider, accepted, httpStatus: status, errorCode };
 
       if (accepted) {
         await this.writeLog(provider, recipientRef, "accepted", status, null);
-        return finalResult;
+        return lastResult;
       }
 
-      await this.writeLog(provider, recipientRef, "failed", status, finalResult.errorCode);
+      await this.writeLog(provider, recipientRef, "failed", status, errorCode);
 
-      // Only the explicitly retryable classes cascade. 400/422 and all other
-      // non-retryable responses terminate immediately.
-      if (!shouldFailover(status, !attempt.response)) return finalResult;
+      // 400/422 and all other unlisted statuses are terminal.
+      if (!shouldFailover(status, !attempt.response)) return lastResult;
+
+      // Retryable provider faults open a persistent cooldown, then cascade.
+      await this.logs.tripProviderCooldown(provider, this.config.cooldownSeconds ?? 60);
     }
 
-    return finalResult ?? {
+    return lastResult ?? {
       provider: "brevo",
       accepted: false,
       httpStatus: null,
-      errorCode: "delivery_failed"
+      errorCode: attempted ? "delivery_failed" : "providers_in_cooldown"
     };
   }
 
