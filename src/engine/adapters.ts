@@ -45,7 +45,7 @@ export interface EmailMessage {
 }
 
 export interface EmailProviderResult {
-  provider: "resend" | "brevo";
+  provider: "resend" | "brevo" | null;
   accepted: boolean;
   httpStatus: number | null;
   errorCode: string | null;
