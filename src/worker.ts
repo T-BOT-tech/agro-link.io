@@ -75,7 +75,7 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/v1/email/send") {
       const auth = await verifyRequest(request, env);
-      if (auth.response) return auth.response;
+      if (auth.kind === "error") return auth.response;
 
       let body: Partial<EmailMessage>;
       try {
@@ -122,7 +122,7 @@ export default {
         }, result.accepted ? 202 : 502);
       } catch (error) {
         logger.error("email_send_failed", {
-          reason: error instanceof Error ? error.message : "unknown_error"
+          failureType: error instanceof Error ? error.name : "unknown_error"
         });
         return json({ error: "email_delivery_failed" }, 502);
       }
