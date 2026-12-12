@@ -81,7 +81,7 @@ test("valid code verifies once and challenge contains only HMAC values", async (
 test("expired challenge cannot be verified", async () => {
   const { db, service } = setup();
   const issued = await service.issue(recipient, "account_login");
-  db.prepare("UPDATE otp_challenges SET expires_at = unixepoch() - 1 WHERE id = ?")
+  db.prepare("UPDATE otp_challenges SET created_at = unixepoch() - 400, expires_at = unixepoch() - 1 WHERE id = ?")
     .run(issued.challengeId);
   assert.equal(await service.verify(issued.challengeId, code), false);
 });
