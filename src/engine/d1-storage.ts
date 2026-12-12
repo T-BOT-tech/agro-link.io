@@ -1,4 +1,11 @@
-import type { DeliveryLog, DeliveryLogStore, IdentityLink, IdentityLinkStore } from "./adapters";
+import type {
+  DeliveryLog,
+  DeliveryLogStore,
+  IdentityLink,
+  IdentityLinkStore,
+  OtpChallenge,
+  OtpChallengeStore
+} from "./adapters";
 
 interface D1Result<T = unknown> {
   results?: T[];
@@ -15,7 +22,7 @@ export interface D1DatabaseLike {
   prepare(query: string): D1PreparedStatement;
 }
 
-export class D1Storage implements DeliveryLogStore, IdentityLinkStore {
+export class D1Storage implements DeliveryLogStore, IdentityLinkStore, OtpChallengeStore {
   constructor(private readonly db: D1DatabaseLike) {}
 
   async getSetting(key: string): Promise<string | null> {
@@ -74,5 +81,122 @@ export class D1Storage implements DeliveryLogStore, IdentityLinkStore {
       subject: row.subject,
       externalIdentityId: row.external_identity_id
     };
+  }
+
+  async reserveOtpIssue(
+    recipientRef: string,
+    cooldownSeconds: number,
+    hourlyLimit: number
+  ): Promise<boolean> {
+    const row = await this.db.prepare(
+      `INSERT INTO otp_issue_limits
+         (recipient_ref, window_started_at, issue_count, last_issued_at)
+       VALUES (?, unixepoch(), 1, unixepoch())
+       ON CONFLICT(recipient_ref) DO UPDATE SET
+         window_started_at = CASE
+           WHEN otp_issue_limits.window_started_at <= unixepoch() - 3600
+           THEN unixepoch() ELSE otp_issue_limits.window_started_at END,
+         issue_count = CASE
+           WHEN otp_issue_limits.window_started_at <= unixepoch() - 3600
+           THEN 1 ELSE otp_issue_limits.issue_count + 1 END,
+         last_issued_at = unixepoch()
+       WHERE otp_issue_limits.window_started_at <= unixepoch() - 3600
+          OR (
+            otp_issue_limits.issue_count < ?
+            AND otp_issue_limits.last_issued_at <= unixepoch() - ?
+          )
+       RETURNING recipient_ref`
+    ).bind(recipientRef, hourlyLimit, cooldownSeconds)
+      .first<{ recipient_ref: string }>();
+    return row !== null;
+  }
+
+  async createOtpChallenge(challenge: {
+    id: string;
+    recipientRef: string;
+    purpose: string;
+    codeDigest: string;
+    expiresAt: number;
+    maxAttempts: number;
+  }): Promise<void> {
+    await this.db.prepare(
+      `INSERT INTO otp_challenges
+        (id, recipient_ref, purpose, code_digest, status, expires_at, attempts, max_attempts)
+       VALUES (?, ?, ?, ?, 'issuing', ?, 0, ?)`
+    ).bind(
+      challenge.id,
+      challenge.recipientRef,
+      challenge.purpose,
+      challenge.codeDigest,
+      challenge.expiresAt,
+      challenge.maxAttempts
+    ).run();
+  }
+
+  async activateOtpChallenge(id: string): Promise<boolean> {
+    const row = await this.db.prepare(
+      `UPDATE otp_challenges
+       SET status = 'pending', updated_at = unixepoch()
+       WHERE id = ? AND status = 'issuing' AND expires_at > unixepoch()
+       RETURNING id`
+    ).bind(id).first<{ id: string }>();
+    return row !== null;
+  }
+
+  async failOtpChallenge(id: string): Promise<void> {
+    await this.db.prepare(
+      `UPDATE otp_challenges
+       SET status = 'failed', updated_at = unixepoch()
+       WHERE id = ? AND status = 'issuing'`
+    ).bind(id).run();
+  }
+
+  async getOtpChallenge(id: string): Promise<OtpChallenge | null> {
+    const row = await this.db.prepare(
+      `SELECT id, purpose, code_digest, expires_at, attempts, max_attempts, status
+       FROM otp_challenges WHERE id = ? LIMIT 1`
+    ).bind(id).first<{
+      id: string;
+      purpose: string;
+      code_digest: string;
+      expires_at: number;
+      attempts: number;
+      max_attempts: number;
+      status: OtpChallenge["status"];
+    }>();
+    if (!row) return null;
+    return {
+      id: row.id,
+      purpose: row.purpose,
+      codeDigest: row.code_digest,
+      expiresAt: row.expires_at,
+      attempts: row.attempts,
+      maxAttempts: row.max_attempts,
+      status: row.status
+    };
+  }
+
+  async recordOtpFailure(id: string, now: number): Promise<boolean> {
+    const row = await this.db.prepare(
+      `UPDATE otp_challenges
+       SET attempts = attempts + 1,
+           status = CASE WHEN attempts + 1 >= max_attempts THEN 'locked' ELSE status END,
+           updated_at = unixepoch()
+       WHERE id = ? AND status = 'pending'
+         AND expires_at > ? AND attempts < max_attempts
+       RETURNING id`
+    ).bind(id, now).first<{ id: string }>();
+    return row !== null;
+  }
+
+  async consumeOtpChallenge(id: string, now: number): Promise<boolean> {
+    const row = await this.db.prepare(
+      `UPDATE otp_challenges
+       SET status = 'consumed', consumed_at = unixepoch(), updated_at = unixepoch()
+       WHERE id = ? AND status = 'pending'
+         AND expires_at > ? AND attempts < max_attempts
+       RETURNING id`
+    ).bind(id, now).first<{ id: string }>();
+    return row !== null;
   }
 }

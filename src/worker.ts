@@ -1,6 +1,7 @@
 import { D1Storage, type D1DatabaseLike } from "./engine/d1-storage";
 import { bearerToken, LogtoAuthVerifier } from "./engine/auth-logto";
 import { ResendBrevoEmailRouter } from "./engine/router-email";
+import { OtpDeliveryError, OtpRateLimitError, OtpService } from "./engine/otp-service";
 import type { EmailMessage, Logger } from "./engine/adapters";
 
 interface Env {
@@ -12,6 +13,7 @@ interface Env {
   BREVO_API_KEY: string;
   EMAIL_FROM: string;
   LOG_PII_HMAC_SALT_B64: string;
+  OTP_HMAC_SECRET_B64?: string;
   DELIVERY_API_KEY?: string;
 }
 
@@ -78,6 +80,28 @@ async function verifyRequest(request: Request, env: Env) {
   }
 }
 
+function createEmailRouter(env: Env, storage: D1Storage): ResendBrevoEmailRouter {
+  return new ResendBrevoEmailRouter({
+    resendApiKey: env.RESEND_API_KEY,
+    brevoApiKey: env.BREVO_API_KEY,
+    defaultFrom: env.EMAIL_FROM,
+    hmacSaltBase64: env.LOG_PII_HMAC_SALT_B64
+  }, storage);
+}
+
+function createOtpService(env: Env, storage: D1Storage): OtpService {
+  if (!env.OTP_HMAC_SECRET_B64) throw new Error("otp_hmac_secret_not_configured");
+  return new OtpService({
+    store: storage,
+    emailRouter: createEmailRouter(env, storage),
+    config: {
+      recipientHmacSaltBase64: env.LOG_PII_HMAC_SALT_B64,
+      otpHmacSecretBase64: env.OTP_HMAC_SECRET_B64,
+      emailFrom: env.EMAIL_FROM
+    }
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -98,6 +122,86 @@ export default {
         linkedIdentity: !!identityLink,
         externalIdentityId: identityLink?.externalIdentityId ?? null
       });
+    }
+
+    if (
+      request.method === "POST" &&
+      (url.pathname === "/v1/otp/issue" || url.pathname === "/v1/otp/verify")
+    ) {
+      const authorizationFailure = await authorizeDeliveryRequest(request, env);
+      if (authorizationFailure) return authorizationFailure;
+
+      let body: Record<string, unknown>;
+      try {
+        body = await request.json() as Record<string, unknown>;
+      } catch {
+        return json({ error: "invalid_json" }, 400);
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return json({ error: "invalid_otp_payload" }, 422);
+      }
+
+      const storage = new D1Storage(env.DB);
+      let otp: OtpService;
+      try {
+        otp = createOtpService(env, storage);
+      } catch {
+        return json({ error: "otp_service_not_configured" }, 503);
+      }
+
+      if (url.pathname === "/v1/otp/issue") {
+        if (
+          typeof body.recipient !== "string" ||
+          typeof body.purpose !== "string" ||
+          Object.keys(body).some((key) => key !== "recipient" && key !== "purpose")
+        ) {
+          return json({ error: "invalid_otp_payload" }, 422);
+        }
+
+        try {
+          const result = await otp.issue(body.recipient, body.purpose);
+          return json({
+            accepted: true,
+            challengeId: result.challengeId,
+            expiresAt: result.expiresAt
+          }, 202);
+        } catch (error) {
+          if (error instanceof OtpRateLimitError) {
+            return json({ error: "otp_rate_limited" }, 429);
+          }
+          if (error instanceof OtpDeliveryError) {
+            return json({ error: "otp_delivery_failed" }, 502);
+          }
+          if (error instanceof Error && (
+            error.message === "invalid_otp_recipient" ||
+            error.message === "invalid_otp_purpose"
+          )) {
+            return json({ error: "invalid_otp_payload" }, 422);
+          }
+          logger.error("otp_issue_failed", {
+            failureType: error instanceof Error ? error.name : "unknown_error"
+          });
+          return json({ error: "otp_issue_failed" }, 502);
+        }
+      }
+
+      if (
+        typeof body.challengeId !== "string" ||
+        typeof body.code !== "string" ||
+        Object.keys(body).some((key) => key !== "challengeId" && key !== "code")
+      ) {
+        return json({ error: "invalid_otp_payload" }, 422);
+      }
+
+      try {
+        const verified = await otp.verify(body.challengeId, body.code);
+        return json({ verified });
+      } catch (error) {
+        logger.error("otp_verify_failed", {
+          failureType: error instanceof Error ? error.name : "unknown_error"
+        });
+        return json({ verified: false });
+      }
     }
 
     if (request.method === "POST" && url.pathname === "/v1/email/send") {
@@ -124,12 +228,7 @@ export default {
 
       try {
         const storage = new D1Storage(env.DB);
-        const router = new ResendBrevoEmailRouter({
-          resendApiKey: env.RESEND_API_KEY,
-          brevoApiKey: env.BREVO_API_KEY,
-          defaultFrom: env.EMAIL_FROM,
-          hmacSaltBase64: env.LOG_PII_HMAC_SALT_B64,
-        }, storage);
+        const router = createEmailRouter(env, storage);
 
         const result = await router.send({
           from: body.from ?? env.EMAIL_FROM,
