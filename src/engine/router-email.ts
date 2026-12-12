@@ -10,7 +10,6 @@ export interface EmailRouterConfig {
   brevoApiKey: string;
   defaultFrom: string;
   hmacSaltBase64: string;
-  zeroPiiLogging: boolean;
   cooldownSeconds?: number;
 }
 
@@ -146,7 +145,6 @@ export class ResendBrevoEmailRouter implements EmailRouter {
   }
 
   private async recipientReference(email: string): Promise<string> {
-    if (!this.config.zeroPiiLogging) return email.toLowerCase();
     const keyBytes = decodeBase64(this.config.hmacSaltBase64);
     const keyBuffer = new ArrayBuffer(keyBytes.byteLength);
     new Uint8Array(keyBuffer).set(keyBytes);
