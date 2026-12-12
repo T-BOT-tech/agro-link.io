@@ -149,7 +149,7 @@ test("verification IP limit spans recipients and stores only HMAC references", a
   for (let index = 0; index < 121; index += 1) challenges.push(await service.issue(`ip-test-${index}@example.invalid`, "account_login"));
   for (let index = 0; index < 120; index += 1) await service.verify(challenges[index].challengeId, "999999", "203.0.113.77");
   await service.verify(challenges[120].challengeId, "999999", "203.0.113.77");
-  assert.equal(db.prepare("SELECT attempts FROM otp_challenges WHERE id = ?").get(challenges[30].challengeId).attempts, 0);
+  assert.equal(db.prepare("SELECT attempts FROM otp_challenges WHERE id = ?").get(challenges[120].challengeId).attempts, 0);
   const refs = db.prepare("SELECT scope, identifier_ref FROM otp_verify_limits").all();
   assert.ok(refs.every((row) => /^[0-9a-f]{64}$/.test(row.identifier_ref)));
   assert.equal(refs.some((row) => row.identifier_ref.includes("203.0.113.77")), false);
