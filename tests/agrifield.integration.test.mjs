@@ -15,7 +15,7 @@ function makeEnv() {
     "migrations/0001_engine_v0_1.sql", "migrations/0002_identity_links.sql",
     "migrations/0003_otp_challenges.sql", "migrations/0004_otp_verify_limits.sql",
     "migrations/0005_otp_issue_reservations.sql", "migrations/0006_tenancy_core.sql",
-    "migrations/0007_agrifield_overlay.sql"
+    "migrations/0007_agrifield_overlay.sql", "migrations/0008_identity_user_mapping.sql"
   ]) db.exec(readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
   const wrap = (sql) => {
     const statement = db.prepare(sql);
@@ -50,7 +50,7 @@ function makeEnv() {
   db.prepare("INSERT INTO users (id, created_at, updated_at) VALUES (?, ?, ?)").run(userId, timestamp, timestamp);
   db.prepare("INSERT INTO organizations (id, slug, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
     .run(orgId, "org-one", "Org One", timestamp, timestamp);
-  db.prepare("INSERT INTO identity_links (id, issuer, subject, external_identity_id) VALUES (?, ?, ?, ?)")
+  db.prepare("INSERT INTO identity_links (id, issuer, subject, user_id, external_identity_id) VALUES (?, ?, ?, ?, NULL)")
     .run("identity-1", claims.issuer, claims.subject, userId);
   return { db, env, objects, timestamp };
 }
@@ -123,4 +123,44 @@ test("signed chain snapshot exports to R2", async () => {
   assert.equal(response.status, 201);
   assert.equal(objects.length, 1);
   assert.match(objects[0].key, /lot-1/);
+});
+
+
+test("first-seen OIDC subject provisions one opaque internal user and reuses it", async () => {
+  const { db, env } = makeEnv();
+  const firstSeen = { issuer: "https://new-idp.example.invalid/", subject: "provider-specific-subject-987" };
+  const first = await handleAgrifieldRequest(req("/v1/lots/not-created", "GET"), env, firstSeen);
+  assert.equal(first.status, 200);
+  const link = db.prepare("SELECT user_id, external_identity_id FROM identity_links WHERE issuer = ? AND subject = ?")
+    .get(firstSeen.issuer, firstSeen.subject);
+  assert.ok(link.user_id);
+  assert.notEqual(link.user_id, firstSeen.subject);
+  assert.equal(link.external_identity_id, null);
+  const countBefore = db.prepare("SELECT COUNT(*) AS count FROM users").get().count;
+  await handleAgrifieldRequest(req("/v1/lots/not-created", "GET"), env, firstSeen);
+  const linkAgain = db.prepare("SELECT user_id FROM identity_links WHERE issuer = ? AND subject = ?")
+    .get(firstSeen.issuer, firstSeen.subject);
+  assert.equal(linkAgain.user_id, link.user_id);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM users").get().count, countBefore);
+});
+
+test("multiple OIDC identities can resolve to the same internal user", async () => {
+  const { db, env } = makeEnv();
+  const secondIdentity = { issuer: "https://second-idp.example.invalid/", subject: "different-subject" };
+  db.prepare("INSERT INTO identity_links (id, issuer, subject, user_id, external_identity_id) VALUES (?, ?, ?, ?, NULL)")
+    .run("identity-2", secondIdentity.issuer, secondIdentity.subject, userId);
+  const response = await handleAgrifieldRequest(req("/v1/lots/no-lot", "GET"), env, secondIdentity);
+  assert.equal(response.status, 200);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM users WHERE id = ?").get(userId).count, 1);
+});
+
+test("unmapped legacy identity links fail closed without auto-provisioning", async () => {
+  const { db, env } = makeEnv();
+  const orphan = { issuer: "https://legacy-idp.example.invalid/", subject: "orphan-subject" };
+  db.prepare("INSERT INTO identity_links (id, issuer, subject, user_id, external_identity_id) VALUES (?, ?, ?, NULL, ?)")
+    .run("legacy-orphan", orphan.issuer, orphan.subject, "legacy-external-id");
+  const before = db.prepare("SELECT COUNT(*) AS count FROM users").get().count;
+  const response = await handleAgrifieldRequest(req("/v1/lots/no-lot", "GET"), env, orphan);
+  assert.equal(response.status, 403);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM users").get().count, before);
 });
