@@ -176,27 +176,27 @@ export class D1Storage implements DeliveryLogStore, IdentityLinkStore, OtpChalle
     };
   }
 
-  async recordOtpFailure(id: string): Promise<boolean> {
+  async recordOtpFailure(id: string, now: number): Promise<boolean> {
     const row = await this.db.prepare(
       `UPDATE otp_challenges
        SET attempts = attempts + 1,
            status = CASE WHEN attempts + 1 >= max_attempts THEN 'locked' ELSE status END,
            updated_at = unixepoch()
        WHERE id = ? AND status = 'pending'
-         AND expires_at > unixepoch() AND attempts < max_attempts
+         AND expires_at > ? AND attempts < max_attempts
        RETURNING id`
-    ).bind(id).first<{ id: string }>();
+    ).bind(id, now).first<{ id: string }>();
     return row !== null;
   }
 
-  async consumeOtpChallenge(id: string): Promise<boolean> {
+  async consumeOtpChallenge(id: string, now: number): Promise<boolean> {
     const row = await this.db.prepare(
       `UPDATE otp_challenges
        SET status = 'consumed', consumed_at = unixepoch(), updated_at = unixepoch()
        WHERE id = ? AND status = 'pending'
-         AND expires_at > unixepoch() AND attempts < max_attempts
+         AND expires_at > ? AND attempts < max_attempts
        RETURNING id`
-    ).bind(id).first<{ id: string }>();
+    ).bind(id, now).first<{ id: string }>();
     return row !== null;
   }
 }
