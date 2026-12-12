@@ -3,9 +3,11 @@ import { bearerToken, LogtoAuthVerifier } from "./engine/auth-logto";
 import { ResendBrevoEmailRouter } from "./engine/router-email";
 import { OtpDeliveryError, OtpRateLimitError, OtpService } from "./engine/otp-service";
 import type { EmailMessage, Logger } from "./engine/adapters";
+import { handleAgrifieldRequest } from "./domain/agrifield/routes";
 
 interface Env {
-  DB: D1DatabaseLike;
+  DB: D1DatabaseLike & { batch(statements: unknown[]): Promise<unknown> };
+  AUDIT_CHECKPOINTS: { put(key: string, value: string, options?: { httpMetadata?: { contentType?: string }, customMetadata?: Record<string, string> }): Promise<unknown> };
   AUTH_ISSUER_URL: string;
   AUTH_JWKS_URL: string;
   AUTH_AUDIENCE: string;
@@ -250,6 +252,20 @@ export default {
           failureType: error instanceof Error ? error.name : "unknown_error"
         });
         return json({ error: "email_delivery_failed" }, 502);
+      }
+    }
+
+    if (url.pathname.startsWith("/v1/orgs/") || url.pathname.startsWith("/v1/lots/")) {
+      const auth = await verifyRequest(request, env);
+      if (auth.kind === "error") return auth.response;
+      try {
+        const response = await handleAgrifieldRequest(request, env, auth.claims);
+        if (response) return response;
+      } catch (error) {
+        logger.error("agrifield_request_failed", {
+          failureType: error instanceof Error ? error.name : "unknown_error"
+        });
+        return json({ error: "agrifield_request_failed" }, 500);
       }
     }
 
