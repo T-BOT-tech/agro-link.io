@@ -59,8 +59,8 @@ export interface OtpChallengeStore {
   activateOtpChallenge(id: string): Promise<boolean>;
   failOtpChallenge(id: string): Promise<void>;
   getOtpChallenge(id: string): Promise<OtpChallenge | null>;
-  recordOtpFailure(id: string): Promise<boolean>;
-  consumeOtpChallenge(id: string): Promise<boolean>;
+  recordOtpFailure(id: string, now: number): Promise<boolean>;
+  consumeOtpChallenge(id: string, now: number): Promise<boolean>;
 }
 
 export interface EmailMessage {
