@@ -22,6 +22,8 @@ export interface DeliveryLog {
 export interface DeliveryLogStore {
   appendDeliveryLog(log: DeliveryLog): Promise<void>;
   getSetting(key: string): Promise<string | null>;
+  isProviderCoolingDown(provider: "resend" | "brevo"): Promise<boolean>;
+  tripProviderCooldown(provider: "resend" | "brevo", seconds: number): Promise<void>;
 }
 
 export interface IdentityLink {
