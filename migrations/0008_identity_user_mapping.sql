@@ -6,7 +6,7 @@ CREATE TABLE identity_links_v2 (
   id TEXT PRIMARY KEY,
   issuer TEXT NOT NULL,
   subject TEXT NOT NULL,
-  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
   external_identity_id TEXT UNIQUE,
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
   updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
