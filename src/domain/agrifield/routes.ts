@@ -185,7 +185,7 @@ export async function handleAgrifieldRequest(
     const batchId = decodeURIComponent(checkpointMatch[1]);
     const body = await readJson(request);
     if (!body || typeof body.orgId !== "string" || typeof body.deviceId !== "string" ||
-        typeof body.signature !== "string" || !parseAlgorithm(body.signatureAlgorithm)) {
+        typeof body.signature !== "string" || typeof body.exportedAt !== "number" || !Number.isSafeInteger(body.exportedAt) || !parseAlgorithm(body.signatureAlgorithm)) {
       return json({ error: "invalid_checkpoint_request" }, 422);
     }
     const membership = await env.DB.prepare(
