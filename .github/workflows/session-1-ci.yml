@@ -1,10 +1,10 @@
-name: Session 1 CI
+name: Session 1 and 2 CI
 
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, "session-2/otp-challenge-lifecycle"]
 
 permissions:
   contents: read
@@ -23,10 +23,15 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run db:migrate:local
+      - run: npm run test:otp
 
       - name: Start local Worker
         run: |
-          npm run dev -- --var DELIVERY_API_KEY:ci-only-delivery-key-0123456789abcdef --ip 127.0.0.1 --port 8787 > /tmp/agro-link-worker.log 2>&1 &
+          npm run dev -- \
+            --var DELIVERY_API_KEY:ci-only-delivery-key-0123456789abcdef \
+            --var LOG_PII_HMAC_SALT_B64:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY= \
+            --var OTP_HMAC_SECRET_B64:ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA= \
+            --ip 127.0.0.1 --port 8787 > /tmp/agro-link-worker.log 2>&1 &
           for attempt in $(seq 1 30); do
             if curl --fail --silent http://127.0.0.1:8787/health > /dev/null; then
               exit 0
@@ -36,7 +41,7 @@ jobs:
           cat /tmp/agro-link-worker.log
           exit 1
 
-      - name: Run authorization and health smoke checks
+      - name: Run health and service-authorization smoke checks
         env:
           DELIVERY_API_KEY: ci-only-delivery-key-0123456789abcdef
         run: npm run smoke
