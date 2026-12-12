@@ -196,7 +196,8 @@ export async function handleAgrifieldRequest(
     const result = await env.DB.prepare(
       "SELECT id, org_id AS orgId, batch_id AS batchId, seq_no AS seqNo, event_type AS eventType, actor_user_id AS actorUserId, device_id AS deviceId, payload_hash AS payloadHash, prev_hash AS prevHash, entry_hash, signature_b64, recorded_at AS recordedAt FROM audit_chain WHERE org_id = ? AND batch_id = ? ORDER BY seq_no"
     ).bind(body.orgId, batchId).all<ChainRow>();
-    const timestamp = now();\n    if (Math.abs(timestamp - body.exportedAt) > 300) return json({ error: "checkpoint_timestamp_out_of_range" }, 422);\n    const snapshot = { orgId: body.orgId, batchId, exportedAt: body.exportedAt, events: result.results ?? [] };
+    const timestamp = now();
+    if (Math.abs(timestamp - body.exportedAt) > 300) return json({ error: "checkpoint_timestamp_out_of_range" }, 422);\n    const snapshot = { orgId: body.orgId, batchId, exportedAt: body.exportedAt, events: result.results ?? [] };
     const snapshotJson = canonicalJson(snapshot);
     const snapshotHash = await sha256Hex(snapshotJson);
     const jwk = parseJwk(device.public_key_jwk);
