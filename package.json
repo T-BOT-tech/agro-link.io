@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "test:otp": "node --experimental-strip-types --experimental-sqlite --test tests/otp.test.mjs",
     "smoke": "bash tests/smoke.sh"
   },
   "dependencies": {
