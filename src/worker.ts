@@ -36,7 +36,7 @@ function readBearer(request: Request): string | null {
 
 async function verifyRequest(request: Request, env: Env) {
   const token = readBearer(request);
-  if (!token) return { response: json({ error: "unauthorized" }, 401) } as const;
+  if (!token) return { kind: "error" as const, response: json({ error: "unauthorized" }, 401) };
 
   try {
     const verifier = new LogtoAuthVerifier({
@@ -45,9 +45,9 @@ async function verifyRequest(request: Request, env: Env) {
       audience: env.AUTH_AUDIENCE
     });
     const claims = await verifier.verifyAccessToken(token);
-    return { claims } as const;
+    return { kind: "ok" as const, claims };
   } catch {
-    return { response: json({ error: "invalid_token" }, 401) } as const;
+    return { kind: "error" as const, response: json({ error: "invalid_token" }, 401) };
   }
 }
 
@@ -60,7 +60,7 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/v1/auth/verify") {
       const auth = await verifyRequest(request, env);
-      if (auth.response) return auth.response;
+      if (auth.kind === "error") return auth.response;
 
       const storage = new D1Storage(env.DB);
       const identityLink = await storage.findIdentityLink(auth.claims.issuer, auth.claims.subject);
