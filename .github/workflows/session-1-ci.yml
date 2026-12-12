@@ -23,3 +23,17 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run db:migrate:local
+
+      - name: Start local Worker
+        run: |
+          npm run dev -- --ip 127.0.0.1 --port 8787 > /tmp/agro-link-worker.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8787/health > /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/agro-link-worker.log
+          exit 1
+
+      - run: npm run smoke
