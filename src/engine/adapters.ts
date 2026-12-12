@@ -36,6 +36,33 @@ export interface IdentityLinkStore {
   findIdentityLink(issuer: string, subject: string): Promise<IdentityLink | null>;
 }
 
+export interface OtpChallenge {
+  id: string;
+  purpose: string;
+  codeDigest: string;
+  expiresAt: number;
+  attempts: number;
+  maxAttempts: number;
+  status: "issuing" | "pending" | "consumed" | "locked" | "expired" | "failed";
+}
+
+export interface OtpChallengeStore {
+  reserveOtpIssue(recipientRef: string, cooldownSeconds: number, hourlyLimit: number): Promise<boolean>;
+  createOtpChallenge(challenge: {
+    id: string;
+    recipientRef: string;
+    purpose: string;
+    codeDigest: string;
+    expiresAt: number;
+    maxAttempts: number;
+  }): Promise<void>;
+  activateOtpChallenge(id: string): Promise<boolean>;
+  failOtpChallenge(id: string): Promise<void>;
+  getOtpChallenge(id: string): Promise<OtpChallenge | null>;
+  recordOtpFailure(id: string): Promise<boolean>;
+  consumeOtpChallenge(id: string): Promise<boolean>;
+}
+
 export interface EmailMessage {
   from: string;
   to: string;
