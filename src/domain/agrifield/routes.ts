@@ -151,7 +151,7 @@ export async function handleAgrifieldRequest(
   if (request.method === "GET" && lotMatch) {
     const batchId = decodeURIComponent(lotMatch[1]);
     const rows = await env.DB.prepare(
-      "SELECT id, org_id AS orgId, batch_id AS batchId, seq_no AS seqNo, event_type AS eventType, actor_user_id AS actorUserId, device_id AS deviceId, payload_hash AS payloadHash, prev_hash AS prevHash, entry_hash, signature_b64, recorded_at AS recordedAt FROM audit_chain WHERE batch_id = ? AND org_id IN (SELECT org_id FROM organization_memberships WHERE user_id = ? AND status = 'active') ORDER BY org_id, seq_no"
+      "SELECT a.id, a.org_id AS orgId, a.batch_id AS batchId, a.seq_no AS seqNo, a.event_type AS eventType, a.actor_user_id AS actorUserId, a.device_id AS deviceId, a.payload_hash AS payloadHash, a.prev_hash AS prevHash, a.entry_hash, a.signature_b64, a.recorded_at AS recordedAt, d.public_key_jwk FROM audit_chain a JOIN user_devices d ON d.id = a.device_id WHERE a.batch_id = ? AND a.org_id IN (SELECT org_id FROM organization_memberships WHERE user_id = ? AND status = 'active') ORDER BY org_id, seq_no"
     ).bind(batchId, userId).all<ChainRow>();
     const chain = rows.results ?? [];
     let integrity = true;
