@@ -15,7 +15,8 @@ function setup(routerOverride) {
     "migrations/0001_engine_v0_1.sql",
     "migrations/0002_identity_links.sql",
     "migrations/0003_otp_challenges.sql",
-    "migrations/0004_otp_verify_limits.sql"
+    "migrations/0004_otp_verify_limits.sql",
+    "migrations/0005_otp_issue_reservations.sql"
   ]) {
     db.exec(readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
   }
@@ -120,13 +121,15 @@ test("recipient issuance cooldown rejects a second immediate challenge", async (
   );
 });
 
-test("hourly recipient cap is enforced atomically in D1", async () => {
+test("hourly recipient cap counts committed reservations atomically", async () => {
   const { storage } = setup();
   const recipientRef = "a".repeat(64);
   for (let count = 0; count < 5; count += 1) {
-    assert.equal(await storage.reserveOtpIssue(recipientRef, 0, 5), true);
+    const id = `reservation-${count}`;
+    assert.equal(await storage.reserveOtpIssue(id, recipientRef, 0, 5), true);
+    assert.equal(await storage.commitOtpIssueReservation(id), true);
   }
-  assert.equal(await storage.reserveOtpIssue(recipientRef, 0, 5), false);
+  assert.equal(await storage.reserveOtpIssue("reservation-overflow", recipientRef, 0, 5), false);
 });
 
 
@@ -155,17 +158,118 @@ test("verification IP limit spans recipients and stores only HMAC references", a
   assert.equal(refs.some((row) => row.identifier_ref.includes("203.0.113.77")), false);
 });
 
-test("email delivery failure marks the challenge unusable", async () => {
+test("definitive delivery failure releases only its reservation and remains observable", async () => {
   const { db, service } = setup({
     async send() {
-      return { provider: null, accepted: false, httpStatus: 503, errorCode: "provider_failed" };
+      return {
+        provider: null, accepted: false, httpStatus: 503,
+        errorCode: "provider_failed", definitiveFailure: true
+      };
     }
   });
   await assert.rejects(service.issue(recipient, "account_login"), OtpDeliveryError);
-  const row = db.prepare(
+  const challenge = db.prepare(
     "SELECT status, recipient_ref, code_digest FROM otp_challenges LIMIT 1"
   ).get();
-  assert.equal(row.status, "failed");
-  assert.equal(row.recipient_ref.includes(recipient), false);
-  assert.equal(row.code_digest.includes(code), false);
+  assert.equal(challenge.status, "failed");
+  assert.equal(challenge.recipient_ref.includes(recipient), false);
+  assert.equal(challenge.code_digest.includes(code), false);
+
+  const reservation = db.prepare(
+    "SELECT status, outcome_code, recipient_ref FROM otp_issue_reservations LIMIT 1"
+  ).get();
+  assert.equal(reservation.status, "released");
+  assert.equal(reservation.outcome_code, "providers_definitively_rejected");
+  assert.equal(reservation.recipient_ref.includes(recipient), false);
+
+  // The failed delivery did not consume the cooldown/hourly slot.
+  await assert.rejects(service.issue(recipient, "account_login"), OtpDeliveryError);
+  assert.equal(db.prepare(
+    "SELECT COUNT(*) AS count FROM otp_issue_reservations WHERE status = 'released'"
+  ).get().count, 2);
+});
+
+test("ambiguous provider outcome is retained conservatively, not rolled back", async () => {
+  const { db, service } = setup({
+    async send() {
+      return {
+        provider: null, accepted: false, httpStatus: null,
+        errorCode: "network_or_timeout", definitiveFailure: false
+      };
+    }
+  });
+  await assert.rejects(service.issue(recipient, "account_login"), OtpDeliveryError);
+  const reservation = db.prepare(
+    "SELECT status, outcome_code FROM otp_issue_reservations LIMIT 1"
+  ).get();
+  assert.equal(reservation.status, "uncertain");
+  assert.equal(reservation.outcome_code, "provider_outcome_ambiguous");
+});
+
+test("concurrent issuance during provider outage reserves and releases exactly one slot", async () => {
+  const { db, service } = setup();
+  let releaseFirst;
+  const gate = new Promise(resolve => { releaseFirst = resolve; });
+  let sends = 0;
+  const outageService = new OtpService({
+    store: (await setup()).storage,
+    emailRouter: {
+      async send() {
+        sends += 1;
+        if (sends === 1) {
+          await gate;
+          return {
+            provider: null, accepted: false, httpStatus: 503,
+            errorCode: "provider_failed", definitiveFailure: true
+          };
+        }
+        return { provider: "resend", accepted: true, httpStatus: 200, errorCode: null };
+      }
+    },
+    config: {
+      recipientHmacSaltBase64: key,
+      otpHmacSecretBase64: key,
+      emailFrom: "Auth Engine <auth@example.invalid>"
+    },
+    generateCode: () => code
+  });
+  const calls = Array.from({ length: 8 }, () => outageService.issue(recipient, "account_login"));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  releaseFirst();
+  const results = await Promise.allSettled(calls);
+  assert.equal(sends, 1);
+  assert.equal(results.filter(result => result.status === "rejected" && result.reason instanceof OtpRateLimitError).length, 7);
+  assert.equal(results.filter(result => result.status === "rejected" && result.reason instanceof OtpDeliveryError).length, 1);
+  assert.equal(db.prepare(
+    "SELECT COUNT(*) AS count FROM otp_issue_reservations WHERE status IN ('reserved', 'committed', 'uncertain')"
+  ).get().count, 0);
+
+  // A new request can reserve the released slot after the outage failure.
+  await outageService.issue(recipient, "account_login");
+  assert.equal(sends, 2);
+});
+
+test("release racing a new reservation never underflows or releases another request", async () => {
+  const { db, storage } = setup();
+  const recipientRef = "b".repeat(64);
+  assert.equal(await storage.reserveOtpIssue("old-reservation", recipientRef, 60, 5), true);
+
+  const [released, newReserved] = await Promise.all([
+    storage.releaseOtpIssueReservation("old-reservation", "providers_definitively_rejected"),
+    storage.reserveOtpIssue("new-reservation", recipientRef, 60, 5)
+  ]);
+  assert.equal(released, true);
+  if (!newReserved) {
+    assert.equal(await storage.reserveOtpIssue("new-reservation", recipientRef, 60, 5), true);
+  }
+
+  assert.equal(await storage.releaseOtpIssueReservation("old-reservation", "duplicate_release"), false);
+  const rows = db.prepare(
+    "SELECT id, status FROM otp_issue_reservations ORDER BY id"
+  ).all();
+  assert.equal(rows.find(row => row.id === "old-reservation").status, "released");
+  assert.equal(rows.find(row => row.id === "new-reservation").status, "reserved");
+  assert.equal(db.prepare(
+    "SELECT COUNT(*) AS count FROM otp_issue_reservations WHERE recipient_ref = ? AND status IN ('reserved', 'committed', 'uncertain')"
+  ).get(recipientRef).count, 1);
 });
