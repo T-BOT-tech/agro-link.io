@@ -15,7 +15,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
 
       # Temporary until package-lock.json is generated and committed.
       - run: npm install --no-audit --no-fund
