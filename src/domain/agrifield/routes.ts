@@ -1,4 +1,4 @@
-import { canonicalJson, hashChainEntry, sha256Hex, verifyDeviceSignature, type CanonicalChainEntry, type DeviceSignatureAlgorithm } from "./hash-chain";
+import { canonicalJson, hashChainEntry, sha256Hex, verifyDeviceSignature, type CanonicalChainEntry, type DeviceSignatureAlgorithm } from "./hash-chain.ts";
 
 interface Statement {
   bind(...values: unknown[]): Statement;
