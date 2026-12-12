@@ -12,6 +12,7 @@ interface Env {
   BREVO_API_KEY: string;
   EMAIL_FROM: string;
   LOG_PII_HMAC_SALT_B64: string;
+  DELIVERY_API_KEY?: string;
 }
 
 const logger: Logger = {
@@ -32,6 +33,32 @@ function json(data: unknown, status = 200): Response {
 
 function readBearer(request: Request): string | null {
   return bearerToken(request.headers.get("Authorization"));
+}
+
+async function authorizeDeliveryRequest(request: Request, env: Env): Promise<Response | null> {
+  const configuredKey = env.DELIVERY_API_KEY;
+  if (!configuredKey || configuredKey.length < 32) {
+    return json({ error: "delivery_auth_not_configured" }, 503);
+  }
+
+  const suppliedKey = request.headers.get("X-Delivery-API-Key") ?? "";
+  if (!suppliedKey || suppliedKey.length > 512) {
+    return json({ error: "unauthorized" }, 401);
+  }
+
+  const encoder = new TextEncoder();
+  const [expectedDigest, suppliedDigest] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(configuredKey)),
+    crypto.subtle.digest("SHA-256", encoder.encode(suppliedKey))
+  ]);
+  const expected = new Uint8Array(expectedDigest);
+  const supplied = new Uint8Array(suppliedDigest);
+  let difference = 0;
+  for (let index = 0; index < expected.length; index += 1) {
+    difference |= expected[index] ^ supplied[index];
+  }
+
+  return difference === 0 ? null : json({ error: "unauthorized" }, 401);
 }
 
 async function verifyRequest(request: Request, env: Env) {
@@ -74,8 +101,8 @@ export default {
     }
 
     if (request.method === "POST" && url.pathname === "/v1/email/send") {
-      const auth = await verifyRequest(request, env);
-      if (auth.kind === "error") return auth.response;
+      const authorizationFailure = await authorizeDeliveryRequest(request, env);
+      if (authorizationFailure) return authorizationFailure;
 
       let body: Partial<EmailMessage>;
       try {
