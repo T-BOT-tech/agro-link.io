@@ -109,10 +109,10 @@ export async function handleAgrifieldRequest(
     const body = await readJson(request);
     if (!body || typeof body.orgId !== "string" || typeof body.deviceId !== "string" ||
         typeof body.seqNo !== "number" || !Number.isSafeInteger(body.seqNo) || body.seqNo < 1 ||
-        typeof body.eventType !== "string" || typeof body.payload !== "object" ||
+        typeof body.eventType !== "string" || typeof body.recordedAt !== "number" || !Number.isSafeInteger(body.recordedAt) || typeof body.payload !== "object" ||
         typeof body.prevHash !== "string" || typeof body.signature !== "string" ||
         !parseAlgorithm(body.signatureAlgorithm) ||
-        Object.keys(body).some((key) => !["orgId","deviceId","seqNo","eventType","payload","prevHash","signature","signatureAlgorithm"].includes(key))) {
+        Object.keys(body).some((key) => !["orgId","deviceId","seqNo","eventType","recordedAt","payload","prevHash","signature","signatureAlgorithm"].includes(key))) {
       return json({ error: "invalid_lot_event" }, 422);
     }
     const timestamp = now();
@@ -131,7 +131,7 @@ export async function handleAgrifieldRequest(
     const payloadHash = await sha256Hex(canonicalJson(body.payload));
     const entry: CanonicalChainEntry = {
       orgId: body.orgId, batchId, seqNo: body.seqNo, eventType: body.eventType,
-      actorUserId: userId, deviceId: device.id, payloadHash, prevHash: body.prevHash, recordedAt: timestamp
+      actorUserId: userId, deviceId: device.id, payloadHash, prevHash: body.prevHash, recordedAt: body.recordedAt
     };
     const entryHash = await hashChainEntry(entry);
     const jwk = parseJwk(device.public_key_jwk);
@@ -140,7 +140,7 @@ export async function handleAgrifieldRequest(
     try {
       await env.DB.prepare(
         "INSERT INTO audit_chain (id, org_id, batch_id, seq_no, event_type, actor_user_id, device_id, payload_hash, prev_hash, entry_hash, signature_b64, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-      ).bind(uuid(), body.orgId, batchId, body.seqNo, body.eventType, userId, device.id, payloadHash, body.prevHash, entryHash, body.signature, timestamp).run();
+      ).bind(uuid(), body.orgId, batchId, body.seqNo, body.eventType, userId, device.id, payloadHash, body.prevHash, entryHash, body.signature, body.recordedAt).run();
     } catch {
       return json({ error: "chain_sequence_conflict" }, 409);
     }
