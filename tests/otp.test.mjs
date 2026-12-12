@@ -234,9 +234,10 @@ test("concurrent issuance during provider outage reserves and releases exactly o
     generateCode: () => code
   });
   const calls = Array.from({ length: 8 }, () => outageService.issue(recipient, "account_login"));
+  const resultsPromise = Promise.allSettled(calls);
   await new Promise(resolve => setTimeout(resolve, 0));
   releaseFirst();
-  const results = await Promise.allSettled(calls);
+  const results = await resultsPromise;
   assert.equal(sends, 1);
   assert.equal(results.filter(result => result.status === "rejected" && result.reason instanceof OtpRateLimitError).length, 7);
   assert.equal(results.filter(result => result.status === "rejected" && result.reason instanceof OtpDeliveryError).length, 1);
