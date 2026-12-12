@@ -12,7 +12,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "test:otp": "node --experimental-strip-types --experimental-transform-types --experimental-sqlite --test tests/otp.test.mjs",
     "smoke": "bash tests/smoke.sh",
-    "test:agrifield": "node --experimental-strip-types --experimental-transform-types --experimental-sqlite --test tests/agrifield.test.mjs tests/agrifield.integration.test.mjs"
+    "test:agrifield": "node --experimental-strip-types --experimental-transform-types --experimental-sqlite --test tests/agrifield.test.mjs tests/agrifield.integration.test.mjs tests/identity-decoupling.test.mjs"
   },
   "dependencies": {
     "jose": "^6.1.0"
