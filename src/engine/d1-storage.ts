@@ -111,6 +111,25 @@ export class D1Storage implements DeliveryLogStore, IdentityLinkStore, OtpChalle
     return row !== null;
   }
 
+  async reserveOtpVerifyAttempt(
+    scope: "recipient" | "ip", identifierRef: string, windowSeconds: number, limit: number
+  ): Promise<boolean> {
+    const row = await this.db.prepare(
+      `INSERT INTO otp_verify_limits (scope, identifier_ref, window_started_at, attempt_count)
+       VALUES (?, ?, unixepoch(), 1)
+       ON CONFLICT(scope, identifier_ref) DO UPDATE SET
+         window_started_at = CASE WHEN otp_verify_limits.window_started_at <= unixepoch() - ?
+           THEN unixepoch() ELSE otp_verify_limits.window_started_at END,
+         attempt_count = CASE WHEN otp_verify_limits.window_started_at <= unixepoch() - ?
+           THEN 1 ELSE otp_verify_limits.attempt_count + 1 END
+       WHERE otp_verify_limits.window_started_at <= unixepoch() - ?
+          OR otp_verify_limits.attempt_count < ?
+       RETURNING identifier_ref`
+    ).bind(scope, identifierRef, windowSeconds, windowSeconds, windowSeconds, limit)
+      .first<{ identifier_ref: string }>();
+    return row !== null;
+  }
+
   async createOtpChallenge(challenge: {
     id: string;
     recipientRef: string;
@@ -153,10 +172,11 @@ export class D1Storage implements DeliveryLogStore, IdentityLinkStore, OtpChalle
 
   async getOtpChallenge(id: string): Promise<OtpChallenge | null> {
     const row = await this.db.prepare(
-      `SELECT id, purpose, code_digest, expires_at, attempts, max_attempts, status
+      `SELECT id, recipient_ref, purpose, code_digest, expires_at, attempts, max_attempts, status
        FROM otp_challenges WHERE id = ? LIMIT 1`
     ).bind(id).first<{
       id: string;
+      recipient_ref: string;
       purpose: string;
       code_digest: string;
       expires_at: number;
@@ -167,6 +187,7 @@ export class D1Storage implements DeliveryLogStore, IdentityLinkStore, OtpChalle
     if (!row) return null;
     return {
       id: row.id,
+      recipientRef: row.recipient_ref,
       purpose: row.purpose,
       codeDigest: row.code_digest,
       expiresAt: row.expires_at,
