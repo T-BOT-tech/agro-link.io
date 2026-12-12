@@ -6,7 +6,7 @@ const OTP_ISSUE_COOLDOWN_SECONDS = 60;
 const OTP_HOURLY_LIMIT = 5;
 const OTP_VERIFY_WINDOW_SECONDS = 900;
 const OTP_VERIFY_RECIPIENT_LIMIT = 10;
-const OTP_VERIFY_IP_LIMIT = 30;
+const OTP_VERIFY_IP_LIMIT = 120;
 
 export class OtpRateLimitError extends Error {
   constructor() {
