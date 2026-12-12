@@ -11,7 +11,8 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "test:otp": "node --experimental-strip-types --experimental-transform-types --experimental-sqlite --test tests/otp.test.mjs",
-    "smoke": "bash tests/smoke.sh"
+    "smoke": "bash tests/smoke.sh",
+    "test:agrifield": "node --experimental-strip-types --experimental-transform-types --test tests/agrifield.test.mjs"
   },
   "dependencies": {
     "jose": "^6.1.0"
