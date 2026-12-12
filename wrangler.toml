@@ -1,0 +1,13 @@
+name = "agro-link-auth-delivery-engine"
+main = "src/worker.ts"
+compatibility_date = "2026-12-13"
+
+[vars]
+# Non-secret runtime configuration belongs here when appropriate.
+# Keep API keys and HMAC material in Wrangler secrets.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "agro-link-auth-delivery-engine"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
