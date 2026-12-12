@@ -96,3 +96,10 @@ for endpoint in issue verify; do
 done
 
 printf 'Smoke checks complete.\n'
+
+# AgriField routes must require a valid Logto bearer token.
+for route in /v1/orgs/invites/claim /v1/lots/demo/events /v1/lots/demo /v1/lots/demo/checkpoint; do
+  status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "${BASE_URL}${route}" -H 'Content-Type: application/json' --data '{}')"
+  test "$status" = "401"
+  printf 'PASS AgriField route rejects missing bearer token: %s\\n' "$route"
+done
