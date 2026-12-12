@@ -97,13 +97,11 @@ export default {
 
       try {
         const storage = new D1Storage(env.DB);
-        const zeroPiiLogging = (await storage.getSetting("zero_pii_logging")) !== "0";
         const router = new ResendBrevoEmailRouter({
           resendApiKey: env.RESEND_API_KEY,
           brevoApiKey: env.BREVO_API_KEY,
           defaultFrom: env.EMAIL_FROM,
           hmacSaltBase64: env.LOG_PII_HMAC_SALT_B64,
-          zeroPiiLogging
         }, storage);
 
         const result = await router.send({
