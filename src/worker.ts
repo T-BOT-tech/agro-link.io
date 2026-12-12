@@ -259,7 +259,7 @@ export default {
       const auth = await verifyRequest(request, env);
       if (auth.kind === "error") return auth.response;
       try {
-        const response = await handleAgrifieldRequest(request, env, auth.claims);
+        const response = await handleAgrifieldRequest(request, env as unknown as Parameters<typeof handleAgrifieldRequest>[1], auth.claims);
         if (response) return response;
       } catch (error) {
         logger.error("agrifield_request_failed", {
