@@ -137,7 +137,7 @@ test("verification recipient limit spans different challenge IDs", async () => {
   const { db, service } = setup();
   const challenges = [];
   for (let index = 0; index < 3; index += 1) {
-    if (index > 0) db.prepare("UPDATE otp_issue_limits SET last_issued_at = unixepoch() - 61").run();
+    if (index > 0) db.prepare("UPDATE otp_issue_reservations SET created_at = unixepoch() - 61 WHERE recipient_ref = (SELECT recipient_ref FROM otp_challenges WHERE id = ?)").run(challenges[0].challengeId);
     challenges.push(await service.issue(recipient, "account_login"));
   }
   for (let attempt = 0; attempt < 5; attempt += 1) await service.verify(challenges[0].challengeId, "999999", "198.51.100.20");
