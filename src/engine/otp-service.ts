@@ -191,11 +191,11 @@ export class OtpService {
     );
 
     if (!constantTimeHexEqual(challenge.codeDigest, suppliedDigest)) {
-      await this.dependencies.store.recordOtpFailure(challengeId);
+      await this.dependencies.store.recordOtpFailure(challengeId, this.now());
       return false;
     }
 
-    return this.dependencies.store.consumeOtpChallenge(challengeId);
+    return this.dependencies.store.consumeOtpChallenge(challengeId, this.now());
   }
 
   private async hmac(secretBase64: string, value: string): Promise<string> {
