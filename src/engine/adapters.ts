@@ -38,6 +38,7 @@ export interface IdentityLinkStore {
 
 export interface OtpChallenge {
   id: string;
+  recipientRef: string;
   purpose: string;
   codeDigest: string;
   expiresAt: number;
@@ -48,6 +49,7 @@ export interface OtpChallenge {
 
 export interface OtpChallengeStore {
   reserveOtpIssue(recipientRef: string, cooldownSeconds: number, hourlyLimit: number): Promise<boolean>;
+  reserveOtpVerifyAttempt(scope: "recipient" | "ip", identifierRef: string, windowSeconds: number, limit: number): Promise<boolean>;
   createOtpChallenge(challenge: {
     id: string;
     recipientRef: string;
