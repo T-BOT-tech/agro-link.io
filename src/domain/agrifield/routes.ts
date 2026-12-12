@@ -19,7 +19,7 @@ interface AgrifieldEnv {
   AUDIT_CHECKPOINTS: R2ObjectBucketLike;
 }
 interface DeviceRow { id: string; user_id: string; org_id: string; public_key_jwk: string }
-interface IdentityRow { external_identity_id: string }
+interface IdentityRow { user_id: string | null; user_status: string | null }
 interface InviteRow { id: string; org_id: string; role: string; expires_at: number }
 interface ChainRow extends CanonicalChainEntry {
   id: string; entry_hash: string; signature_b64: string; recorded_at: number;
@@ -31,10 +31,30 @@ const now = () => Math.floor(Date.now() / 1000);
 const uuid = () => crypto.randomUUID();
 
 async function resolveUserId(env: AgrifieldEnv, claims: Claims): Promise<string | null> {
-  const row = await env.DB.prepare(
-    "SELECT l.external_identity_id FROM identity_links l JOIN users u ON u.id = l.external_identity_id WHERE l.issuer = ? AND l.subject = ? AND u.status = 'active' LIMIT 1"
+  const lookup = () => env.DB.prepare(
+    "SELECT l.user_id, u.status AS user_status FROM identity_links l LEFT JOIN users u ON u.id = l.user_id WHERE l.issuer = ? AND l.subject = ? LIMIT 1"
   ).bind(claims.issuer, claims.subject).first<IdentityRow>();
-  return row?.external_identity_id ?? null;
+
+  let link = await lookup();
+  if (link) {
+    return link.user_id && link.user_status === "active" ? link.user_id : null;
+  }
+
+  // First-seen OIDC identities receive an opaque internal user ID. The
+  // issuer/subject uniqueness constraint makes concurrent first sign-ins safe.
+  const timestamp = now();
+  const userId = uuid();
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO users (id, status, created_at, updated_at) SELECT ?, 'active', ?, ? WHERE NOT EXISTS (SELECT 1 FROM identity_links WHERE issuer = ? AND subject = ?)"
+    ).bind(userId, timestamp, timestamp, claims.issuer, claims.subject),
+    env.DB.prepare(
+      "INSERT INTO identity_links (id, issuer, subject, user_id, external_identity_id, created_at, updated_at) SELECT ?, ?, ?, ?, NULL, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND status = 'active') AND NOT EXISTS (SELECT 1 FROM identity_links WHERE issuer = ? AND subject = ?) ON CONFLICT(issuer, subject) DO NOTHING"
+    ).bind(uuid(), claims.issuer, claims.subject, userId, timestamp, timestamp, userId, claims.issuer, claims.subject)
+  ]);
+
+  link = await lookup();
+  return link?.user_id && link.user_status === "active" ? link.user_id : null;
 }
 function safeEqual(a: string, b: string): boolean {
   const left = new TextEncoder().encode(a);

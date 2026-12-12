@@ -67,18 +67,20 @@ export class D1Storage implements DeliveryLogStore, IdentityLinkStore, OtpChalle
 
   async findIdentityLink(issuer: string, subject: string): Promise<IdentityLink | null> {
     const row = await this.db.prepare(
-      `SELECT issuer, subject, external_identity_id
+      `SELECT issuer, subject, user_id, external_identity_id
        FROM identity_links WHERE issuer = ? AND subject = ? LIMIT 1`
     ).bind(issuer, subject).first<{
       issuer: string;
       subject: string;
-      external_identity_id: string;
+      user_id: string | null;
+      external_identity_id: string | null;
     }>();
 
     if (!row) return null;
     return {
       issuer: row.issuer,
       subject: row.subject,
+      userId: row.user_id,
       externalIdentityId: row.external_identity_id
     };
   }

@@ -28,18 +28,24 @@ function makeEnv() {
     };
   };
   const objects = [];
+  let batchQueue = Promise.resolve();
   const env = {
     DB: {
       prepare: wrap,
       async batch(statements) {
-        db.exec("BEGIN");
-        try {
-          for (const statement of statements) await statement.run();
-          db.exec("COMMIT");
-        } catch (error) {
-          db.exec("ROLLBACK");
-          throw error;
-        }
+        const execute = async () => {
+          db.exec("BEGIN");
+          try {
+            for (const statement of statements) await statement.run();
+            db.exec("COMMIT");
+          } catch (error) {
+            db.exec("ROLLBACK");
+            throw error;
+          }
+        };
+        const pending = batchQueue.then(execute, execute);
+        batchQueue = pending.then(() => undefined, () => undefined);
+        return pending;
       }
     },
     AUDIT_CHECKPOINTS: {
@@ -163,4 +169,22 @@ test("unmapped legacy identity links fail closed without auto-provisioning", asy
   const response = await handleAgrifieldRequest(req("/v1/lots/no-lot", "GET"), env, orphan);
   assert.equal(response.status, 403);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM users").get().count, before);
+});
+
+
+test("concurrent first sign-ins create exactly one internal user and identity link", async () => {
+  const { db, env } = makeEnv();
+  const simultaneous = { issuer: "https://concurrent-idp.example.invalid/", subject: "same-provider-subject" };
+  const [first, second] = await Promise.all([
+    handleAgrifieldRequest(req("/v1/lots/not-created", "GET"), env, simultaneous),
+    handleAgrifieldRequest(req("/v1/lots/not-created", "GET"), env, simultaneous)
+  ]);
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM identity_links WHERE issuer = ? AND subject = ?")
+    .get(simultaneous.issuer, simultaneous.subject).count, 1);
+  const link = db.prepare("SELECT user_id FROM identity_links WHERE issuer = ? AND subject = ?")
+    .get(simultaneous.issuer, simultaneous.subject);
+  assert.ok(link.user_id);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM users WHERE id = ?").get(link.user_id).count, 1);
 });
