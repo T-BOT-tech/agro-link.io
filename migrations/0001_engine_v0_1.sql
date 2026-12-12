@@ -26,3 +26,9 @@ CREATE INDEX IF NOT EXISTS idx_delivery_logs_created_at
 
 CREATE INDEX IF NOT EXISTS idx_delivery_logs_provider_created_at
   ON delivery_logs(provider, created_at);
+
+CREATE TABLE IF NOT EXISTS provider_cooldowns (
+  provider TEXT PRIMARY KEY CHECK (provider IN ('resend', 'brevo')),
+  cooldown_until INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
