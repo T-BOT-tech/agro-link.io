@@ -1,0 +1,22 @@
+{
+  "name": "agro-link-auth-delivery-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone authentication and email delivery engine for Agro-Link",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "smoke": "bash tests/smoke.sh"
+  },
+  "dependencies": {
+    "jose": "^6.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "wrangler": "^4.45.0"
+  }
+}
