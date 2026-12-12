@@ -194,7 +194,8 @@ export default {
       }
 
       try {
-        const verified = await otp.verify(body.challengeId, body.code);
+        const clientIp = request.headers.get("CF-Connecting-IP")?.trim() || "unknown";
+        const verified = await otp.verify(body.challengeId, body.code, clientIp);
         return json({ verified });
       } catch (error) {
         logger.error("otp_verify_failed", {
