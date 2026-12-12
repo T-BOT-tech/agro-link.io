@@ -26,7 +26,7 @@ jobs:
 
       - name: Start local Worker
         run: |
-          npm run dev -- --ip 127.0.0.1 --port 8787 > /tmp/agro-link-worker.log 2>&1 &
+          npm run dev -- --var DELIVERY_API_KEY:ci-only-delivery-key-0123456789abcdef --ip 127.0.0.1 --port 8787 > /tmp/agro-link-worker.log 2>&1 &
           for attempt in $(seq 1 30); do
             if curl --fail --silent http://127.0.0.1:8787/health > /dev/null; then
               exit 0
@@ -36,4 +36,7 @@ jobs:
           cat /tmp/agro-link-worker.log
           exit 1
 
-      - run: npm run smoke
+      - name: Run authorization and health smoke checks
+        env:
+          DELIVERY_API_KEY: ci-only-delivery-key-0123456789abcdef
+        run: npm run smoke
