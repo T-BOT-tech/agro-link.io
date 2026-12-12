@@ -116,6 +116,7 @@ export async function handleAgrifieldRequest(
       return json({ error: "invalid_lot_event" }, 422);
     }
     const timestamp = now();
+    if (Math.abs(timestamp - body.recordedAt) > 300) return json({ error: "event_timestamp_out_of_range" }, 422);
     const device = await deviceFor(env, body.deviceId, body.orgId, userId);
     if (!device || !(await assignmentActive(env, body.orgId, userId, timestamp))) {
       return json({ error: "active_device_or_assignment_required" }, 403);
