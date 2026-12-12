@@ -11,3 +11,7 @@ binding = "DB"
 database_name = "agro-link-auth-delivery-engine"
 database_id = "REPLACE_WITH_D1_DATABASE_ID"
 migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "AUDIT_CHECKPOINTS"
+bucket_name = "agrifield-audit-checkpoints"

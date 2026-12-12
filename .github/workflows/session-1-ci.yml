@@ -24,6 +24,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run db:migrate:local
       - run: npm run test:otp
+      - run: npm run test:agrifield
 
       - name: Start local Worker
         run: |
