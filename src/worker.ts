@@ -137,6 +137,9 @@ export default {
       } catch {
         return json({ error: "invalid_json" }, 400);
       }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return json({ error: "invalid_otp_payload" }, 422);
+      }
 
       const storage = new D1Storage(env.DB);
       let otp: OtpService;
