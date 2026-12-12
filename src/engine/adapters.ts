@@ -29,7 +29,9 @@ export interface DeliveryLogStore {
 export interface IdentityLink {
   issuer: string;
   subject: string;
-  externalIdentityId: string;
+  userId: string | null;
+  /** Deprecated legacy provider identifier; new links leave this null. */
+  externalIdentityId: string | null;
 }
 
 export interface IdentityLinkStore {
