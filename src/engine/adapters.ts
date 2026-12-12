@@ -1,0 +1,59 @@
+export interface AuthClaims {
+  issuer: string;
+  subject: string;
+  audience: string | string[];
+  expiresAt?: number;
+  issuedAt?: number;
+}
+
+export interface AuthVerifier {
+  verifyAccessToken(token: string): Promise<AuthClaims>;
+}
+
+export interface DeliveryLog {
+  id: string;
+  provider: "resend" | "brevo";
+  recipientRef: string;
+  outcome: "accepted" | "failed";
+  httpStatus: number | null;
+  errorCode: string | null;
+}
+
+export interface DeliveryLogStore {
+  appendDeliveryLog(log: DeliveryLog): Promise<void>;
+  getSetting(key: string): Promise<string | null>;
+}
+
+export interface IdentityLink {
+  issuer: string;
+  subject: string;
+  externalIdentityId: string;
+}
+
+export interface IdentityLinkStore {
+  findIdentityLink(issuer: string, subject: string): Promise<IdentityLink | null>;
+}
+
+export interface EmailMessage {
+  from: string;
+  to: string;
+  subject: string;
+  text?: string;
+  html?: string;
+}
+
+export interface EmailProviderResult {
+  provider: "resend" | "brevo";
+  accepted: boolean;
+  httpStatus: number | null;
+  errorCode: string | null;
+}
+
+export interface EmailRouter {
+  send(message: EmailMessage): Promise<EmailProviderResult>;
+}
+
+export interface Logger {
+  info(event: string, fields?: Record<string, string | number | boolean | null>): void;
+  error(event: string, fields?: Record<string, string | number | boolean | null>): void;
+}
