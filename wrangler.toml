@@ -1,6 +1,6 @@
 name = "agro-link-auth-delivery-engine"
 main = "src/worker.ts"
-compatibility_date = "2026-12-13"
+compatibility_date = "2025-11-01"
 
 [vars]
 # Non-secret runtime configuration belongs here when appropriate.
