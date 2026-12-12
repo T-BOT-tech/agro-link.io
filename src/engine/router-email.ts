@@ -90,7 +90,7 @@ export class ResendBrevoEmailRouter implements EmailRouter {
     }
 
     return lastResult ?? {
-      provider: "brevo",
+      provider: null,
       accepted: false,
       httpStatus: null,
       errorCode: attempted ? "delivery_failed" : "providers_in_cooldown"
