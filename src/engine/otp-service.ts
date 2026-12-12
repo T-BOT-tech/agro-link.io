@@ -130,7 +130,7 @@ export class OtpService {
     let expiresAt: number;
     try {
       code = this.generateCode();
-      if (!/^\\d{6}$/.test(code)) throw new Error("invalid_otp_generator_output");
+      if (!/^\d{6}$/.test(code)) throw new Error("invalid_otp_generator_output");
       expiresAt = this.now() + OTP_TTL_SECONDS;
       const codeDigest = await this.hmac(
         this.dependencies.config.otpHmacSecretBase64,
