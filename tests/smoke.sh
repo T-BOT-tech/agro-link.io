@@ -52,6 +52,47 @@ valid_key_status="$(
     --data '{}'
 )"
 test "$valid_key_status" = "422"
-printf 'PASS dedicated delivery key passes authorization and reaches payload validation\n'
+printf 'PASS dedicated delivery key passes email authorization\n'
+
+for endpoint in issue verify; do
+  missing_otp_key_status="$(
+    curl --silent --output /dev/null --write-out '%{http_code}' \
+      -X POST "${BASE_URL}/v1/otp/${endpoint}" \
+      -H 'Content-Type: application/json' \
+      --data '{}'
+  )"
+  test "$missing_otp_key_status" = "401"
+  printf 'PASS OTP %s rejects missing delivery key\n' "$endpoint"
+
+  bearer_only_otp_status="$(
+    curl --silent --output /dev/null --write-out '%{http_code}' \
+      -X POST "${BASE_URL}/v1/otp/${endpoint}" \
+      -H 'Authorization: Bearer general-user-token' \
+      -H 'Content-Type: application/json' \
+      --data '{}'
+  )"
+  test "$bearer_only_otp_status" = "401"
+  printf 'PASS OTP %s rejects general user bearer token\n' "$endpoint"
+
+  wrong_otp_key_status="$(
+    curl --silent --output /dev/null --write-out '%{http_code}' \
+      -X POST "${BASE_URL}/v1/otp/${endpoint}" \
+      -H 'X-Delivery-API-Key: incorrect-delivery-key' \
+      -H 'Content-Type: application/json' \
+      --data '{}'
+  )"
+  test "$wrong_otp_key_status" = "401"
+  printf 'PASS OTP %s rejects incorrect delivery key\n' "$endpoint"
+
+  valid_otp_key_status="$(
+    curl --silent --output /dev/null --write-out '%{http_code}' \
+      -X POST "${BASE_URL}/v1/otp/${endpoint}" \
+      -H "X-Delivery-API-Key: ${DELIVERY_API_KEY}" \
+      -H 'Content-Type: application/json' \
+      --data '{}'
+  )"
+  test "$valid_otp_key_status" = "422"
+  printf 'PASS OTP %s accepts service key and validates payload\n' "$endpoint"
+done
 
 printf 'Smoke checks complete.\n'
