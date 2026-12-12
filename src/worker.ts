@@ -60,7 +60,7 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/v1/auth/verify") {
       const auth = await verifyRequest(request, env);
-      if ("response" in auth) return auth.response;
+      if (auth.response) return auth.response;
 
       const storage = new D1Storage(env.DB);
       const identityLink = await storage.findIdentityLink(auth.claims.issuer, auth.claims.subject);
@@ -75,7 +75,7 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/v1/email/send") {
       const auth = await verifyRequest(request, env);
-      if ("response" in auth) return auth.response;
+      if (auth.response) return auth.response;
 
       let body: Partial<EmailMessage>;
       try {
