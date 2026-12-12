@@ -4,6 +4,9 @@ const OTP_TTL_SECONDS = 300;
 const OTP_MAX_ATTEMPTS = 5;
 const OTP_ISSUE_COOLDOWN_SECONDS = 60;
 const OTP_HOURLY_LIMIT = 5;
+const OTP_VERIFY_WINDOW_SECONDS = 900;
+const OTP_VERIFY_RECIPIENT_LIMIT = 10;
+const OTP_VERIFY_IP_LIMIT = 30;
 
 export class OtpRateLimitError extends Error {
   constructor() {
@@ -165,7 +168,7 @@ export class OtpService {
     return { challengeId, expiresAt };
   }
 
-  async verify(challengeId: string, codeInput: string): Promise<boolean> {
+  async verify(challengeId: string, codeInput: string, clientIp: string): Promise<boolean> {
     if (
       typeof challengeId !== "string" ||
       challengeId.length > 64 ||
@@ -175,15 +178,27 @@ export class OtpService {
       return false;
     }
 
+    const ipRef = await this.hmac(
+      this.dependencies.config.otpHmacSecretBase64,
+      `otp-verify-ip:v1:${clientIp || "unknown"}`
+    );
+    const ipAllowed = await this.dependencies.store.reserveOtpVerifyAttempt(
+      "ip", ipRef, OTP_VERIFY_WINDOW_SECONDS, OTP_VERIFY_IP_LIMIT
+    );
+    if (!ipAllowed) return false;
+
     const challenge = await this.dependencies.store.getOtpChallenge(challengeId);
     if (
       !challenge ||
       challenge.status !== "pending" ||
       challenge.expiresAt <= this.now() ||
       challenge.attempts >= challenge.maxAttempts
-    ) {
-      return false;
-    }
+    ) return false;
+
+    const recipientAllowed = await this.dependencies.store.reserveOtpVerifyAttempt(
+      "recipient", challenge.recipientRef, OTP_VERIFY_WINDOW_SECONDS, OTP_VERIFY_RECIPIENT_LIMIT
+    );
+    if (!recipientAllowed) return false;
 
     const suppliedDigest = await this.hmac(
       this.dependencies.config.otpHmacSecretBase64,
