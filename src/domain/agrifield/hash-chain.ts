@@ -35,9 +35,9 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(normalize(value));
 }
 
-export async function sha256Hex(value: string | Uint8Array): Promise<string> {
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {\n  const copy = new Uint8Array(bytes.byteLength);\n  copy.set(bytes);\n  return copy.buffer;\n}\n\nexport async function sha256Hex(value: string | Uint8Array): Promise<string> {
   const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", toArrayBuffer(bytes)));
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -63,12 +63,12 @@ export async function verifyDeviceSignature(
       const key = await crypto.subtle.importKey(
         "jwk", publicKeyJwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]
       );
-      return crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, signature, data);
+      return crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, toArrayBuffer(signature), toArrayBuffer(data));
     }
     const key = await crypto.subtle.importKey(
       "jwk", publicKeyJwk, { name: "Ed25519" }, false, ["verify"]
     );
-    return crypto.subtle.verify({ name: "Ed25519" }, key, signature, data);
+    return crypto.subtle.verify({ name: "Ed25519" }, key, toArrayBuffer(signature), toArrayBuffer(data));
   } catch {
     return false;
   }
