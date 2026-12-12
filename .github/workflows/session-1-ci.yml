@@ -16,7 +16,17 @@ jobs:
         with:
           node-version: "22"
 
-      # Temporary until package-lock.json is generated and committed.
-      - run: npm install --no-audit --no-fund
+      # Bootstrap a real lockfile until it can be committed to the repository.
+      - run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run db:migrate:local
+
+      - name: Upload generated package lock
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: session-1-package-lock
+          path: package-lock.json
+          if-no-files-found: warn
+          retention-days: 7
