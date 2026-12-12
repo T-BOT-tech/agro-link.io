@@ -84,30 +84,61 @@ export class D1Storage implements DeliveryLogStore, IdentityLinkStore, OtpChalle
   }
 
   async reserveOtpIssue(
+    reservationId: string,
     recipientRef: string,
     cooldownSeconds: number,
     hourlyLimit: number
   ): Promise<boolean> {
     const row = await this.db.prepare(
-      `INSERT INTO otp_issue_limits
-         (recipient_ref, window_started_at, issue_count, last_issued_at)
-       VALUES (?, unixepoch(), 1, unixepoch())
-       ON CONFLICT(recipient_ref) DO UPDATE SET
-         window_started_at = CASE
-           WHEN otp_issue_limits.window_started_at <= unixepoch() - 3600
-           THEN unixepoch() ELSE otp_issue_limits.window_started_at END,
-         issue_count = CASE
-           WHEN otp_issue_limits.window_started_at <= unixepoch() - 3600
-           THEN 1 ELSE otp_issue_limits.issue_count + 1 END,
-         last_issued_at = unixepoch()
-       WHERE otp_issue_limits.window_started_at <= unixepoch() - 3600
-          OR (
-            otp_issue_limits.issue_count < ?
-            AND otp_issue_limits.last_issued_at <= unixepoch() - ?
-          )
-       RETURNING recipient_ref`
-    ).bind(recipientRef, hourlyLimit, cooldownSeconds)
-      .first<{ recipient_ref: string }>();
+      `INSERT INTO otp_issue_reservations
+         (id, recipient_ref, status, created_at, updated_at)
+       SELECT ?, ?, 'reserved', unixepoch(), unixepoch()
+       WHERE (
+         SELECT COUNT(*) FROM otp_issue_reservations
+         WHERE recipient_ref = ?
+           AND created_at > unixepoch() - 3600
+           AND status IN ('reserved', 'committed', 'uncertain')
+       ) < ?
+       AND NOT EXISTS (
+         SELECT 1 FROM otp_issue_reservations
+         WHERE recipient_ref = ?
+           AND created_at > unixepoch() - ?
+           AND status IN ('reserved', 'committed', 'uncertain')
+       )
+       RETURNING id`
+    ).bind(
+      reservationId, recipientRef, recipientRef, hourlyLimit, recipientRef, cooldownSeconds
+    ).first<{ id: string }>();
+    return row !== null;
+  }
+
+  async commitOtpIssueReservation(reservationId: string): Promise<boolean> {
+    const row = await this.db.prepare(
+      `UPDATE otp_issue_reservations
+       SET status = 'committed', outcome_code = 'delivered', updated_at = unixepoch()
+       WHERE id = ? AND status = 'reserved'
+       RETURNING id`
+    ).bind(reservationId).first<{ id: string }>();
+    return row !== null;
+  }
+
+  async releaseOtpIssueReservation(reservationId: string, outcomeCode: string): Promise<boolean> {
+    const row = await this.db.prepare(
+      `UPDATE otp_issue_reservations
+       SET status = 'released', outcome_code = ?, updated_at = unixepoch()
+       WHERE id = ? AND status = 'reserved'
+       RETURNING id`
+    ).bind(outcomeCode, reservationId).first<{ id: string }>();
+    return row !== null;
+  }
+
+  async markOtpIssueReservationUncertain(reservationId: string, outcomeCode: string): Promise<boolean> {
+    const row = await this.db.prepare(
+      `UPDATE otp_issue_reservations
+       SET status = 'uncertain', outcome_code = ?, updated_at = unixepoch()
+       WHERE id = ? AND status = 'reserved'
+       RETURNING id`
+    ).bind(outcomeCode, reservationId).first<{ id: string }>();
     return row !== null;
   }
 

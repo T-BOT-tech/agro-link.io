@@ -65,6 +65,7 @@ export class ResendBrevoEmailRouter implements EmailRouter {
     const providers: Provider[] = ["resend", "brevo"];
     let lastResult: EmailProviderResult | null = null;
     let attempted = false;
+    let ambiguousAttempt = false;
 
     for (const provider of providers) {
       if (await this.logs.isProviderCoolingDown(provider)) continue;
@@ -77,6 +78,7 @@ export class ResendBrevoEmailRouter implements EmailRouter {
         ? null
         : attempt.errorCode ?? (status ? `http_${status}` : "network_error");
 
+      if (!attempt.response) ambiguousAttempt = true;
       lastResult = { provider, accepted, httpStatus: status, errorCode };
 
       if (accepted) {
@@ -85,15 +87,21 @@ export class ResendBrevoEmailRouter implements EmailRouter {
       }
 
       await this.writeLog(provider, recipientRef, "failed", status, errorCode);
-      if (!shouldFailover(status, !attempt.response)) return lastResult;
+      if (!shouldFailover(status, !attempt.response)) {
+        return { ...lastResult, definitiveFailure: !ambiguousAttempt };
+      }
       await this.logs.tripProviderCooldown(provider, this.config.cooldownSeconds ?? 60);
     }
 
-    return lastResult ?? {
+    if (lastResult) {
+      return { ...lastResult, definitiveFailure: !ambiguousAttempt };
+    }
+    return {
       provider: null,
       accepted: false,
       httpStatus: null,
-      errorCode: attempted ? "delivery_failed" : "providers_in_cooldown"
+      errorCode: attempted ? "delivery_failed" : "providers_in_cooldown",
+      definitiveFailure: !ambiguousAttempt
     };
   }
 

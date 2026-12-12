@@ -116,7 +116,9 @@ export class OtpService {
       `otp-recipient:v1:${recipient}`
     );
 
+    const reservationId = crypto.randomUUID();
     const allowed = await this.dependencies.store.reserveOtpIssue(
+      reservationId,
       recipientRef,
       OTP_ISSUE_COOLDOWN_SECONDS,
       OTP_HOURLY_LIMIT
@@ -124,44 +126,70 @@ export class OtpService {
     if (!allowed) throw new OtpRateLimitError();
 
     const challengeId = crypto.randomUUID();
-    const code = this.generateCode();
-    if (!/^\d{6}$/.test(code)) throw new Error("invalid_otp_generator_output");
-    const expiresAt = this.now() + OTP_TTL_SECONDS;
-    const codeDigest = await this.hmac(
-      this.dependencies.config.otpHmacSecretBase64,
-      `otp-code:v1:${challengeId}:${purpose}:${code}`
-    );
-
-    await this.dependencies.store.createOtpChallenge({
-      id: challengeId,
-      recipientRef,
-      purpose,
-      codeDigest,
-      expiresAt,
-      maxAttempts: OTP_MAX_ATTEMPTS
-    });
-
+    let code: string;
+    let expiresAt: number;
     try {
-      const result = await this.dependencies.emailRouter.send({
+      code = this.generateCode();
+      if (!/^\d{6}$/.test(code)) throw new Error("invalid_otp_generator_output");
+      expiresAt = this.now() + OTP_TTL_SECONDS;
+      const codeDigest = await this.hmac(
+        this.dependencies.config.otpHmacSecretBase64,
+        `otp-code:v1:${challengeId}:${purpose}:${code}`
+      );
+
+      await this.dependencies.store.createOtpChallenge({
+        id: challengeId,
+        recipientRef,
+        purpose,
+        codeDigest,
+        expiresAt,
+        maxAttempts: OTP_MAX_ATTEMPTS
+      });
+    } catch (error) {
+      await this.dependencies.store.releaseOtpIssueReservation(
+        reservationId, "challenge_setup_failed"
+      );
+      throw error;
+    }
+
+    let result;
+    try {
+      result = await this.dependencies.emailRouter.send({
         from: this.dependencies.config.emailFrom,
         to: recipient,
         subject: "Your verification code",
         text: `Your verification code is ${code}. It expires in 5 minutes. If you did not request this code, you can ignore this email.`
       });
-
-      if (!result.accepted) {
-        await this.dependencies.store.failOtpChallenge(challengeId);
-        throw new OtpDeliveryError();
-      }
-
-      const activated = await this.dependencies.store.activateOtpChallenge(challengeId);
-      if (!activated) {
-        await this.dependencies.store.failOtpChallenge(challengeId);
-        throw new OtpDeliveryError();
-      }
-    } catch (error) {
+    } catch {
       await this.dependencies.store.failOtpChallenge(challengeId);
-      if (error instanceof OtpDeliveryError) throw error;
+      await this.dependencies.store.markOtpIssueReservationUncertain(
+        reservationId, "router_outcome_unknown"
+      );
+      throw new OtpDeliveryError();
+    }
+
+    if (!result.accepted) {
+      await this.dependencies.store.failOtpChallenge(challengeId);
+      if (result.definitiveFailure === true) {
+        await this.dependencies.store.releaseOtpIssueReservation(
+          reservationId, "providers_definitively_rejected"
+        );
+      } else {
+        // A timeout/network error may have occurred after provider acceptance.
+        // Keep this slot counted to avoid duplicate sends and quota bypass.
+        await this.dependencies.store.markOtpIssueReservationUncertain(
+          reservationId, "provider_outcome_ambiguous"
+        );
+      }
+      throw new OtpDeliveryError();
+    }
+
+    // Delivery is accepted: commit the reservation before challenge activation.
+    // If a later database operation fails, the quota remains conservatively used.
+    await this.dependencies.store.commitOtpIssueReservation(reservationId);
+    const activated = await this.dependencies.store.activateOtpChallenge(challengeId);
+    if (!activated) {
+      await this.dependencies.store.failOtpChallenge(challengeId);
       throw new OtpDeliveryError();
     }
 
