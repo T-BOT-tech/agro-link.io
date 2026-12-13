@@ -228,6 +228,7 @@ jobs:
           expect_status 200 "$WORKER_URL/health"
           expect_status 401 -X POST "$WORKER_URL/v1/email/send" -H 'Content-Type: application/json' --data '{}'
           expect_status 401 -X POST "$WORKER_URL/v1/email/send" -H 'Authorization: Bearer not-a-service-key' -H 'Content-Type: application/json' --data '{}'
+          expect_status 401 -X POST "$WORKER_URL/v1/otp/issue" -H 'Content-Type: application/json' --data '{}'
           expect_status 401 -X POST "$WORKER_URL/v1/otp/issue" -H 'Authorization: Bearer not-a-service-key' -H 'Content-Type: application/json' --data '{}'
           expect_status 422 -X POST "$WORKER_URL/v1/email/send" -H "X-Delivery-API-Key: $DELIVERY_API_KEY" -H 'Content-Type: application/json' --data '{}'
           expect_status 422 -X POST "$WORKER_URL/v1/otp/issue" -H "X-Delivery-API-Key: $DELIVERY_API_KEY" -H 'Content-Type: application/json' --data '{}'
