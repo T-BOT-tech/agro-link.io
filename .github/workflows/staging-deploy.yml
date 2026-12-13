@@ -1,0 +1,234 @@
+name: Staging Provisioning and Deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Choose one staging operation"
+        required: true
+        type: choice
+        options:
+          - provision
+          - migrate
+          - deploy
+          - smoke
+      worker_url:
+        description: "Staging Worker URL (required only for smoke)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agro-link-staging-operations
+  cancel-in-progress: false
+
+jobs:
+  staging:
+    name: Staging ${{ inputs.operation }}
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Check Cloudflare credentials
+        if: inputs.operation != 'smoke'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Add CLOUDFLARE_API_TOKEN to the staging GitHub Environment secrets."; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Add CLOUDFLARE_ACCOUNT_ID to the staging GitHub Environment secrets."; exit 1; }
+
+      - name: Provision isolated D1 and private R2 resources
+        if: inputs.operation == 'provision'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Creating the dedicated staging D1 database..."
+          d1_output="$(npx wrangler d1 create agro-link-staging 2>&1)" || {
+            printf '%s\n' "$d1_output"
+            echo "::error::D1 creation failed. If the resource already exists, retrieve its ID from the Cloudflare Dashboard and set the STAGING_D1_DATABASE_ID repository variable."
+            exit 1
+          }
+          printf '%s\n' "$d1_output"
+          database_id="$(printf '%s\n' "$d1_output" | grep -Eo '[0-9a-fA-F-]{36}' | head -n 1 || true)"
+          test -n "$database_id" || {
+            echo "::error::Could not safely extract the D1 database ID. Retrieve it from Cloudflare and set STAGING_D1_DATABASE_ID manually."
+            exit 1
+          }
+
+          echo "Creating the private staging R2 bucket..."
+          npx wrangler r2 bucket create agrifield-audit-checkpoints-staging
+
+          {
+            echo "## Staging resources created"
+            echo
+            echo "- D1 database: `agro-link-staging`"
+            echo "- D1 database ID: `$database_id`"
+            echo "- R2 bucket: `agrifield-audit-checkpoints-staging` (private; no public domain configured)"
+            echo
+            echo "Next: add the D1 ID as the GitHub Actions repository variable `STAGING_D1_DATABASE_ID`, then run the `migrate` operation."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "database_id=$database_id" >> "$GITHUB_OUTPUT"
+
+      - name: Validate staging D1 ID and prepare staging config
+        if: inputs.operation == 'migrate' || inputs.operation == 'deploy'
+        env:
+          STAGING_D1_DATABASE_ID: ${{ vars.STAGING_D1_DATABASE_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$STAGING_D1_DATABASE_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+            echo "::error::Set repository variable STAGING_D1_DATABASE_ID to the D1 ID returned by the provision operation."
+            exit 1
+          fi
+          sed -i "s/REPLACE_WITH_STAGING_D1_DATABASE_ID/$STAGING_D1_DATABASE_ID/" wrangler.toml
+          if grep -q "REPLACE_WITH_STAGING_D1_DATABASE_ID" wrangler.toml; then
+            echo "::error::Staging D1 placeholder was not replaced."
+            exit 1
+          fi
+
+      - name: Apply migrations 0001–0008 to staging D1
+        if: inputs.operation == 'migrate' || inputs.operation == 'deploy'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler d1 migrations apply DB --remote --env staging
+
+      - name: Verify staging migration ledger and identity mapping count
+        if: inputs.operation == 'migrate' || inputs.operation == 'deploy'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx wrangler d1 execute DB --remote --env staging --command "SELECT name FROM d1_migrations ORDER BY id;"
+          npx wrangler d1 execute DB --remote --env staging --command "SELECT COUNT(*) AS unmapped FROM identity_links WHERE user_id IS NULL;"
+
+      - name: Validate required staging runtime secrets
+        if: inputs.operation == 'deploy'
+        env:
+          AUTH_ISSUER_URL: ${{ secrets.STAGING_AUTH_ISSUER_URL }}
+          AUTH_JWKS_URL: ${{ secrets.STAGING_AUTH_JWKS_URL }}
+          AUTH_AUDIENCE: ${{ secrets.STAGING_AUTH_AUDIENCE }}
+          DELIVERY_API_KEY: ${{ secrets.STAGING_DELIVERY_API_KEY }}
+          LOG_PII_HMAC_SALT_B64: ${{ secrets.STAGING_LOG_PII_HMAC_SALT_B64 }}
+          OTP_HMAC_SECRET_B64: ${{ secrets.STAGING_OTP_HMAC_SECRET_B64 }}
+          RESEND_API_KEY: ${{ secrets.STAGING_RESEND_API_KEY }}
+          BREVO_API_KEY: ${{ secrets.STAGING_BREVO_API_KEY }}
+          EMAIL_FROM: ${{ secrets.STAGING_EMAIL_FROM }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          required=(AUTH_ISSUER_URL AUTH_JWKS_URL AUTH_AUDIENCE DELIVERY_API_KEY LOG_PII_HMAC_SALT_B64 OTP_HMAC_SECRET_B64 RESEND_API_KEY BREVO_API_KEY EMAIL_FROM)
+          for name in "${required[@]}"; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing staging Environment secret for $name. Configure the STAGING_ prefixed secrets before deployment."
+              exit 1
+            fi
+          done
+          if [[ ${#DELIVERY_API_KEY} -lt 32 ]]; then
+            echo "::error::STAGING_DELIVERY_API_KEY must be at least 32 characters."
+            exit 1
+          fi
+          for name in LOG_PII_HMAC_SALT_B64 OTP_HMAC_SECRET_B64; do
+            decoded_bytes="$(printf '%s' "${!name}" | base64 --decode 2>/dev/null | wc -c | tr -d ' ')"
+            if [[ "$decoded_bytes" != "32" ]]; then
+              echo "::error::$name must be base64 encoding of exactly 32 random bytes."
+              exit 1
+            fi
+          done
+
+      - name: Deploy staging Worker with runtime secrets
+        if: inputs.operation == 'deploy'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AUTH_ISSUER_URL: ${{ secrets.STAGING_AUTH_ISSUER_URL }}
+          AUTH_JWKS_URL: ${{ secrets.STAGING_AUTH_JWKS_URL }}
+          AUTH_AUDIENCE: ${{ secrets.STAGING_AUTH_AUDIENCE }}
+          DELIVERY_API_KEY: ${{ secrets.STAGING_DELIVERY_API_KEY }}
+          LOG_PII_HMAC_SALT_B64: ${{ secrets.STAGING_LOG_PII_HMAC_SALT_B64 }}
+          OTP_HMAC_SECRET_B64: ${{ secrets.STAGING_OTP_HMAC_SECRET_B64 }}
+          RESEND_API_KEY: ${{ secrets.STAGING_RESEND_API_KEY }}
+          BREVO_API_KEY: ${{ secrets.STAGING_BREVO_API_KEY }}
+          EMAIL_FROM: ${{ secrets.STAGING_EMAIL_FROM }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          secret_file="$RUNNER_TEMP/staging-secrets.json"
+          trap 'rm -f "$secret_file"' EXIT
+          jq -n \
+            --arg AUTH_ISSUER_URL "$AUTH_ISSUER_URL" \
+            --arg AUTH_JWKS_URL "$AUTH_JWKS_URL" \
+            --arg AUTH_AUDIENCE "$AUTH_AUDIENCE" \
+            --arg DELIVERY_API_KEY "$DELIVERY_API_KEY" \
+            --arg LOG_PII_HMAC_SALT_B64 "$LOG_PII_HMAC_SALT_B64" \
+            --arg OTP_HMAC_SECRET_B64 "$OTP_HMAC_SECRET_B64" \
+            --arg RESEND_API_KEY "$RESEND_API_KEY" \
+            --arg BREVO_API_KEY "$BREVO_API_KEY" \
+            --arg EMAIL_FROM "$EMAIL_FROM" \
+            '{
+              AUTH_ISSUER_URL: $AUTH_ISSUER_URL,
+              AUTH_JWKS_URL: $AUTH_JWKS_URL,
+              AUTH_AUDIENCE: $AUTH_AUDIENCE,
+              DELIVERY_API_KEY: $DELIVERY_API_KEY,
+              LOG_PII_HMAC_SALT_B64: $LOG_PII_HMAC_SALT_B64,
+              OTP_HMAC_SECRET_B64: $OTP_HMAC_SECRET_B64,
+              RESEND_API_KEY: $RESEND_API_KEY,
+              BREVO_API_KEY: $BREVO_API_KEY,
+              EMAIL_FROM: $EMAIL_FROM
+            }' > "$secret_file"
+          npx wrangler deploy --env staging --secrets-file "$secret_file"
+          echo "Staging Worker deployed with runtime secrets; secret values were not printed."
+      - name: Verify staging health and service-key guards
+        if: inputs.operation == 'smoke'
+        env:
+          WORKER_URL: ${{ inputs.worker_url }}
+          DELIVERY_API_KEY: ${{ secrets.STAGING_DELIVERY_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$WORKER_URL" != https://* ]]; then
+            echo "::error::Provide the HTTPS staging Worker URL in the worker_url input."
+            exit 1
+          fi
+          if [[ -z "$DELIVERY_API_KEY" || ${#DELIVERY_API_KEY} -lt 32 ]]; then
+            echo "::error::Add STAGING_DELIVERY_API_KEY (at least 32 characters) to the staging GitHub Environment secrets."
+            exit 1
+          fi
+
+          expect_status() {
+            local expected="$1"
+            shift
+            local actual
+            actual="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$@")"
+            if [[ "$actual" != "$expected" ]]; then
+              echo "::error::Expected HTTP $expected but received $actual."
+              exit 1
+            fi
+          }
+
+          expect_status 200 "$WORKER_URL/health"
+          expect_status 401 -X POST "$WORKER_URL/v1/email/send" -H 'Content-Type: application/json' --data '{}'
+          expect_status 401 -X POST "$WORKER_URL/v1/email/send" -H 'Authorization: Bearer not-a-service-key' -H 'Content-Type: application/json' --data '{}'
+          expect_status 401 -X POST "$WORKER_URL/v1/otp/issue" -H 'Authorization: Bearer not-a-service-key' -H 'Content-Type: application/json' --data '{}'
+          expect_status 422 -X POST "$WORKER_URL/v1/email/send" -H "X-Delivery-API-Key: $DELIVERY_API_KEY" -H 'Content-Type: application/json' --data '{}'
+          expect_status 422 -X POST "$WORKER_URL/v1/otp/issue" -H "X-Delivery-API-Key: $DELIVERY_API_KEY" -H 'Content-Type: application/json' --data '{}'
+          echo "Staging health and service-key guard checks passed." >> "$GITHUB_STEP_SUMMARY"
