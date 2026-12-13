@@ -120,6 +120,40 @@ jobs:
           npx wrangler d1 execute DB --remote --env staging --command "SELECT name FROM d1_migrations ORDER BY id;"
           npx wrangler d1 execute DB --remote --env staging --command "SELECT COUNT(*) AS unmapped FROM identity_links WHERE user_id IS NULL;"
 
+      - name: Validate required staging runtime secrets
+        if: inputs.operation == 'deploy'
+        env:
+          AUTH_ISSUER_URL: ${{ secrets.STAGING_AUTH_ISSUER_URL }}
+          AUTH_JWKS_URL: ${{ secrets.STAGING_AUTH_JWKS_URL }}
+          AUTH_AUDIENCE: ${{ secrets.STAGING_AUTH_AUDIENCE }}
+          DELIVERY_API_KEY: ${{ secrets.STAGING_DELIVERY_API_KEY }}
+          LOG_PII_HMAC_SALT_B64: ${{ secrets.STAGING_LOG_PII_HMAC_SALT_B64 }}
+          OTP_HMAC_SECRET_B64: ${{ secrets.STAGING_OTP_HMAC_SECRET_B64 }}
+          RESEND_API_KEY: ${{ secrets.STAGING_RESEND_API_KEY }}
+          BREVO_API_KEY: ${{ secrets.STAGING_BREVO_API_KEY }}
+          EMAIL_FROM: ${{ secrets.STAGING_EMAIL_FROM }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          required=(AUTH_ISSUER_URL AUTH_JWKS_URL AUTH_AUDIENCE DELIVERY_API_KEY LOG_PII_HMAC_SALT_B64 OTP_HMAC_SECRET_B64 RESEND_API_KEY BREVO_API_KEY EMAIL_FROM)
+          for name in "${required[@]}"; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing staging Environment secret for $name. Configure the STAGING_ prefixed secrets before deployment."
+              exit 1
+            fi
+          done
+          if [[ ${#DELIVERY_API_KEY} -lt 32 ]]; then
+            echo "::error::STAGING_DELIVERY_API_KEY must be at least 32 characters."
+            exit 1
+          fi
+          for name in LOG_PII_HMAC_SALT_B64 OTP_HMAC_SECRET_B64; do
+            decoded_bytes="$(printf '%s' "${!name}" | base64 --decode 2>/dev/null | wc -c | tr -d ' ')"
+            if [[ "$decoded_bytes" != "32" ]]; then
+              echo "::error::$name must be base64 encoding of exactly 32 random bytes."
+              exit 1
+            fi
+          done
+
       - name: Deploy staging Worker
         if: inputs.operation == 'deploy'
         env:
@@ -144,26 +178,32 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          required=(
-            AUTH_ISSUER_URL AUTH_JWKS_URL AUTH_AUDIENCE DELIVERY_API_KEY
-            LOG_PII_HMAC_SALT_B64 OTP_HMAC_SECRET_B64 RESEND_API_KEY
-            BREVO_API_KEY EMAIL_FROM
-          )
-          for name in "${required[@]}"; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "::error::Missing required staging GitHub Environment secret for $name. Use the STAGING_ prefixed secret names documented in this workflow."
-              exit 1
-            fi
-          done
-          if [[ ${#DELIVERY_API_KEY} -lt 32 ]]; then
-            echo "::error::STAGING_DELIVERY_API_KEY must be at least 32 characters."
-            exit 1
-          fi
-          for name in "${required[@]}"; do
-            printf '%s' "${!name}" | npx wrangler secret put "$name" --env staging
-          done
-          echo "Staging runtime secrets were uploaded. Secret values were not printed."
-
+          umask 077
+          secret_file="$RUNNER_TEMP/staging-secrets.json"
+          trap 'rm -f "$secret_file"' EXIT
+          jq -n \
+            --arg AUTH_ISSUER_URL "$AUTH_ISSUER_URL" \
+            --arg AUTH_JWKS_URL "$AUTH_JWKS_URL" \
+            --arg AUTH_AUDIENCE "$AUTH_AUDIENCE" \
+            --arg DELIVERY_API_KEY "$DELIVERY_API_KEY" \
+            --arg LOG_PII_HMAC_SALT_B64 "$LOG_PII_HMAC_SALT_B64" \
+            --arg OTP_HMAC_SECRET_B64 "$OTP_HMAC_SECRET_B64" \
+            --arg RESEND_API_KEY "$RESEND_API_KEY" \
+            --arg BREVO_API_KEY "$BREVO_API_KEY" \
+            --arg EMAIL_FROM "$EMAIL_FROM" \
+            '{
+              AUTH_ISSUER_URL: $AUTH_ISSUER_URL,
+              AUTH_JWKS_URL: $AUTH_JWKS_URL,
+              AUTH_AUDIENCE: $AUTH_AUDIENCE,
+              DELIVERY_API_KEY: $DELIVERY_API_KEY,
+              LOG_PII_HMAC_SALT_B64: $LOG_PII_HMAC_SALT_B64,
+              OTP_HMAC_SECRET_B64: $OTP_HMAC_SECRET_B64,
+              RESEND_API_KEY: $RESEND_API_KEY,
+              BREVO_API_KEY: $BREVO_API_KEY,
+              EMAIL_FROM: $EMAIL_FROM
+            }' > "$secret_file"
+          npx wrangler secret bulk "$secret_file" --env staging
+          echo "All staging runtime secrets uploaded without printing their values."
       - name: Verify staging health and service-key guards
         if: inputs.operation == 'smoke'
         env:
