@@ -15,3 +15,18 @@ migrations_dir = "migrations"
 [[r2_buckets]]
 binding = "AUDIT_CHECKPOINTS"
 bucket_name = "agrifield-audit-checkpoints"
+
+# Dedicated staging bindings. The ID is supplied through the
+# STAGING_D1_DATABASE_ID GitHub repository variable at workflow runtime.
+[env.staging]
+name = "auth-delivery-engine-staging"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "agro-link-staging"
+database_id = "REPLACE_WITH_STAGING_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[env.staging.r2_buckets]]
+binding = "AUDIT_CHECKPOINTS"
+bucket_name = "agrifield-audit-checkpoints-staging"
