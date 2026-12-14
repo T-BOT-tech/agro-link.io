@@ -71,7 +71,8 @@ jobs:
           set -euo pipefail
           value="$WORKER_URL_INPUT"
           # Accept a plain URL or a Markdown link copied from the ChatGPT interface.
-          if [[ "$value" =~ ^\[([^]]+)\]\((https://[^)]+)\)$ ]]; then
+          markdown_link_re="^\\[(.*)\\]\\((https://[^)]*)\\)$"
+          if [[ "$value" =~ $markdown_link_re ]]; then
             value="${BASH_REMATCH[2]}"
           fi
           value="${value%/}"
