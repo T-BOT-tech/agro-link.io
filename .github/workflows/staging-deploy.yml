@@ -266,7 +266,7 @@ jobs:
           fi
 
           # Accept either a bare mailbox or Display Name <mailbox>; never print the sender.
-          if [[ "$EMAIL_FROM" =~ <([^<>]+)> ]]; then
+          if [[ "$EMAIL_FROM" =~ \\<([^<>]+)\\> ]]; then
             sender_email="${BASH_REMATCH[1]}"
           else
             sender_email="$EMAIL_FROM"
