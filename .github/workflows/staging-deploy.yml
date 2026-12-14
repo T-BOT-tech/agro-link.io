@@ -58,7 +58,7 @@ jobs:
         run: |
           set +x
           if [[ -n "${TEST_EMAIL_INPUT:-}" ]]; then
-            printf '::add-mask::%s\n' "$TEST_EMAIL_INPUT_INPUT"
+            printf '::add-mask::%s\n' "$TEST_EMAIL_INPUT"
           fi
 
       - name: Normalize and validate staging Worker URL
