@@ -21,6 +21,10 @@ bucket_name = "agrifield-audit-checkpoints"
 [env.staging]
 name = "auth-delivery-engine-staging"
 
+[env.staging.vars]
+# Non-secret staging runtime configuration belongs here when needed.
+# Keep API keys and HMAC material in Wrangler secrets.
+
 [[env.staging.d1_databases]]
 binding = "DB"
 database_name = "agro-link-staging"
