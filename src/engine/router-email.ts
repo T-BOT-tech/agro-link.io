@@ -23,9 +23,9 @@ interface ProviderAttempt {
 
 function parseMailbox(value: string): { name?: string; email: string } {
   const input = value.trim();
-  const match = /^(?:"?([^"<]*)"?\\s*)?<([^<>]+)>$/.exec(input);
+  const match = /^(?:"?([^"<]*)"?\s*)?<([^<>]+)>$/.exec(input);
   const email = (match?.[2] ?? input).trim();
-  if (!/^[^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+$/.test(email)) {
+  if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email)) {
     throw new Error("invalid_mailbox");
   }
   const name = match?.[1]?.trim();
