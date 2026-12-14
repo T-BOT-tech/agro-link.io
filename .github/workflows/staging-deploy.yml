@@ -76,13 +76,13 @@ jobs:
           npx wrangler r2 bucket create agrifield-audit-checkpoints-staging
 
           {
-            echo "## Staging resources created"
-            echo
-            echo "- D1 database: `agro-link-staging`"
-            echo "- D1 database ID: `$database_id`"
-            echo "- R2 bucket: `agrifield-audit-checkpoints-staging` (private; no public domain configured)"
-            echo
-            echo "Next: add the D1 ID as the GitHub Actions repository variable `STAGING_D1_DATABASE_ID`, then run the `migrate` operation."
+            printf '%s\n' '## Staging resources created'
+            printf '\n'
+            printf '%s\n' '- D1 database: agro-link-staging'
+            printf '%s\n' "- D1 database ID: $database_id"
+            printf '%s\n' '- R2 bucket: agrifield-audit-checkpoints-staging (private; no public domain configured)'
+            printf '\n'
+            printf '%s\n' 'Next: add the D1 ID as the GitHub Actions repository variable STAGING_D1_DATABASE_ID, then run the migrate operation.'
           } >> "$GITHUB_STEP_SUMMARY"
           echo "database_id=$database_id" >> "$GITHUB_OUTPUT"
 
