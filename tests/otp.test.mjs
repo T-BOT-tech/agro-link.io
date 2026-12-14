@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { D1Storage } from "../src/engine/d1-storage.ts";
 import { OtpDeliveryError, OtpRateLimitError, OtpService } from "../src/engine/otp-service.ts";
+import { ResendBrevoEmailRouter } from "../src/engine/router-email.ts";
 
 const key = Buffer.from("0123456789abcdef0123456789abcdef").toString("base64");
 const recipient = "otp-test@example.invalid";
@@ -273,4 +274,106 @@ test("release racing a new reservation never underflows or releases another requ
   assert.equal(db.prepare(
     "SELECT COUNT(*) AS count FROM otp_issue_reservations WHERE recipient_ref = ? AND status IN ('reserved', 'committed', 'uncertain')"
   ).get(recipientRef).count, 1);
+});
+
+
+function emailRouterHarness(fetcher) {
+  const logs = [];
+  const cooldowns = [];
+  const store = {
+    async appendDeliveryLog(entry) { logs.push(entry); },
+    async getSetting() { return null; },
+    async isProviderCoolingDown() { return false; },
+    async tripProviderCooldown(provider, seconds) { cooldowns.push({ provider, seconds }); }
+  };
+  const router = new ResendBrevoEmailRouter({
+    resendApiKey: "resend-test-key",
+    brevoApiKey: "brevo-test-key",
+    defaultFrom: "Auth Engine <auth@example.invalid>",
+    hmacSaltBase64: key,
+    cooldownSeconds: 60
+  }, store, fetcher);
+  return { router, logs, cooldowns };
+}
+
+const emailMessage = {
+  from: "Auth Engine <auth@example.invalid>",
+  to: "recipient@example.invalid",
+  subject: "Staging diagnostic test",
+  text: "SENSITIVE_TEST_BODY_MUST_NOT_APPEAR_IN_LOGS"
+};
+
+test("fetch timeout is classified safely and eligible fallback succeeds", async () => {
+  const calls = [];
+  const { router, logs, cooldowns } = emailRouterHarness(async (url) => {
+    calls.push(String(url));
+    if (String(url).includes("resend.com")) {
+      throw Object.assign(new Error("private exception details"), { name: "TimeoutError" });
+    }
+    return new Response("{}", { status: 202 });
+  });
+
+  const result = await router.send(emailMessage);
+  assert.equal(result.accepted, true);
+  assert.equal(result.provider, "brevo");
+  assert.equal(calls.length, 2);
+  assert.equal(logs[0].errorCode, "timeout");
+  assert.equal(logs[0].httpStatus, null);
+  assert.equal(logs[1].outcome, "accepted");
+  assert.deepEqual(cooldowns, [{ provider: "resend", seconds: 60 }]);
+  assert.equal(JSON.stringify(logs).includes("private exception details"), false);
+  assert.equal(JSON.stringify(logs).includes("SENSITIVE_TEST_BODY"), false);
+});
+
+test("generic fetch failure is classified as network_error and both providers remain ambiguous", async () => {
+  const { router, logs, cooldowns } = emailRouterHarness(async () => {
+    throw new TypeError("private network exception details");
+  });
+
+  const result = await router.send(emailMessage);
+  assert.equal(result.accepted, false);
+  assert.equal(result.provider, "brevo");
+  assert.equal(result.errorCode, "network_error");
+  assert.equal(result.httpStatus, null);
+  assert.equal(result.definitiveFailure, false);
+  assert.deepEqual(logs.map((entry) => entry.errorCode), ["network_error", "network_error"]);
+  assert.deepEqual(cooldowns.map((entry) => entry.provider), ["resend", "brevo"]);
+  assert.equal(JSON.stringify(logs).includes("private network exception details"), false);
+  assert.equal(JSON.stringify(logs).includes("SENSITIVE_TEST_BODY"), false);
+});
+
+test("HTTP 400 and 422 remain terminal and do not call the secondary provider", async () => {
+  for (const status of [400, 422]) {
+    let calls = 0;
+    const { router, logs, cooldowns } = emailRouterHarness(async () => {
+      calls += 1;
+      return new Response("rejected", { status });
+    });
+
+    const result = await router.send(emailMessage);
+    assert.equal(result.accepted, false);
+    assert.equal(result.httpStatus, status);
+    assert.equal(result.errorCode, `http_${status}`);
+    assert.equal(result.definitiveFailure, true);
+    assert.equal(calls, 1);
+    assert.equal(logs.length, 1);
+    assert.equal(cooldowns.length, 0);
+  }
+});
+
+test("HTTP 401 still trips cooldown and falls back to the next provider", async () => {
+  let calls = 0;
+  const { router, logs, cooldowns } = emailRouterHarness(async () => {
+    calls += 1;
+    return calls === 1
+      ? new Response("unauthorized", { status: 401 })
+      : new Response("{}", { status: 202 });
+  });
+
+  const result = await router.send(emailMessage);
+  assert.equal(result.accepted, true);
+  assert.equal(result.provider, "brevo");
+  assert.equal(calls, 2);
+  assert.equal(logs[0].errorCode, "http_401");
+  assert.deepEqual(cooldowns, [{ provider: "resend", seconds: 60 }]);
 });

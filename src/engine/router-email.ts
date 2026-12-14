@@ -47,6 +47,19 @@ function shouldFailover(status: number | null, networkFailure: boolean): boolean
     status === 429 || status >= 500;
 }
 
+/**
+ * Convert fetch exceptions into a small, safe classification.
+ * Never persist exception messages, stacks, request data, or credentials.
+ */
+function classifyFetchError(error: unknown): string {
+  if (typeof error === "object" && error !== null && "name" in error) {
+    const name = (error as { name?: unknown }).name;
+    if (name === "TimeoutError") return "timeout";
+    if (name === "AbortError") return "aborted";
+  }
+  return "network_error";
+}
+
 export class ResendBrevoEmailRouter implements EmailRouter {
   constructor(
     private readonly config: EmailRouterConfig,
@@ -147,8 +160,8 @@ export class ResendBrevoEmailRouter implements EmailRouter {
           });
 
       return { provider, response, errorCode: null };
-    } catch {
-      return { provider, response: null, errorCode: "network_or_timeout" };
+    } catch (error) {
+      return { provider, response: null, errorCode: classifyFetchError(error) };
     }
   }
 
