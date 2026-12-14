@@ -12,6 +12,7 @@ on:
           - migrate
           - deploy
           - smoke
+          - resend-preflight
           - live-otp-issue
           - live-otp-verify
           - live-auth-verify
@@ -249,6 +250,69 @@ jobs:
             }' > "$secret_file"
           npx wrangler deploy --env staging --secrets-file "$secret_file"
           echo "Staging Worker deployed with runtime secrets; secret values were not printed."
+      - name: Read-only Resend sender-domain preflight
+        if: inputs.operation == 'resend-preflight'
+        env:
+          RESEND_API_KEY: ${{ secrets.STAGING_RESEND_API_KEY }}
+          EMAIL_FROM: ${{ secrets.STAGING_EMAIL_FROM }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          printf '::add-mask::%s\n' "$RESEND_API_KEY"
+          if [[ -z "$RESEND_API_KEY" || -z "$EMAIL_FROM" ]]; then
+            echo "::error::Configure STAGING_RESEND_API_KEY and STAGING_EMAIL_FROM in the staging GitHub Environment."
+            exit 1
+          fi
+
+          # Accept either a bare mailbox or Display Name <mailbox>; never print the sender.
+          if [[ "$EMAIL_FROM" =~ <([^<>]+)> ]]; then
+            sender_email="${BASH_REMATCH[1]}"
+          else
+            sender_email="$EMAIL_FROM"
+          fi
+          if [[ ! "$sender_email" =~ ^[^[:space:]<>@]+@[^[:space:]<>@]+\.[^[:space:]<>@]+$ ]]; then
+            echo "::error::STAGING_EMAIL_FROM is not a valid mailbox configuration."
+            exit 1
+          fi
+          sender_domain="${sender_email##*@}"
+
+          umask 077
+          config_file="$RUNNER_TEMP/resend-preflight-curl.conf"
+          response_file="$RUNNER_TEMP/resend-preflight-response.json"
+          trap 'rm -f "$config_file" "$response_file"' EXIT
+          jq -nr --arg header "Authorization: Bearer $RESEND_API_KEY" '"header = " + ($header | @json)' > "$config_file"
+
+          status="$(curl --silent --show-error --config "$config_file" \
+            --request GET "https://api.resend.com/domains" \
+            --max-time 10 --output "$response_file" --write-out '%{http_code}')"
+          if [[ "$status" != "200" ]]; then
+            if [[ "$status" == "401" || "$status" == "403" ]]; then
+              echo "::error::Resend domain preflight was not authorized (HTTP $status). The key may lack domain-read permission or may be invalid. No email was sent."
+            else
+              echo "::error::Resend domain preflight returned HTTP $status. Response body suppressed; no email was sent."
+            fi
+            exit 1
+          fi
+
+          domain_status="$(jq -r --arg domain "$sender_domain" '[.data[]? | select(.name == $domain) | .status][0] // empty' "$response_file")"
+          if [[ "$domain_status" != "verified" ]]; then
+            if [[ -z "$domain_status" ]]; then
+              echo "::error::The configured sender domain was not found in the Resend account. No email was sent."
+            else
+              echo "::error::The configured sender domain is not verified in Resend (status: $domain_status). No email was sent."
+            fi
+            exit 1
+          fi
+
+          {
+            echo "## Resend preflight"
+            echo "- Resend API authentication: accepted."
+            echo "- Configured sender domain: verified."
+            echo "- Delivery test: not performed; no email or OTP was sent."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Resend preflight passed: API access and sender-domain verification confirmed; no email was sent."
+
       - name: Verify staging health and service-key guards
         if: inputs.operation == 'smoke'
         env:
