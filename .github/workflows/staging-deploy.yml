@@ -267,8 +267,8 @@ jobs:
         run: |
           set -euo pipefail
           set +x
-          printf '::add-mask::%s\\n' "$DELIVERY_API_KEY"
-          printf '::add-mask::%s\\n' "$TEST_EMAIL"
+          printf '::add-mask::%s\n' "$DELIVERY_API_KEY"
+          printf '::add-mask::%s\n' "$TEST_EMAIL"
           if [[ "$WORKER_URL" != https://* || -z "$TEST_EMAIL" || -z "$DELIVERY_API_KEY" || ${#DELIVERY_API_KEY} -lt 32 ]]; then
             echo "::error::Provide an HTTPS worker_url, test_email, and configured STAGING_DELIVERY_API_KEY."
             exit 1
@@ -278,7 +278,7 @@ jobs:
           body_file="$RUNNER_TEMP/otp-issue-body.json"
           response_file="$RUNNER_TEMP/otp-issue-response.json"
           trap 'rm -f "$config_file" "$body_file" "$response_file"' EXIT
-          printf 'header = "X-Delivery-API-Key: %s"\\n' "$DELIVERY_API_KEY" > "$config_file"
+          jq -nr --arg key "$DELIVERY_API_KEY" '"header = \\"X-Delivery-API-Key: \\($key)\\""' > "$config_file"
           jq -n --arg recipient "$TEST_EMAIL" --arg purpose "staging-live-test" '{recipient:$recipient,purpose:$purpose}' > "$body_file"
           status="$(curl --silent --show-error --config "$config_file" --request POST "$WORKER_URL/v1/otp/issue" --header 'Content-Type: application/json' --data-binary "@$body_file" --output "$response_file" --write-out '%{http_code}')"
           if [[ "$status" != "202" ]]; then
@@ -309,9 +309,8 @@ jobs:
         run: |
           set -euo pipefail
           set +x
-          printf '::add-mask::%s\\n' "$DELIVERY_API_KEY"
-          printf '::add-mask::%s\\n' "$CHALLENGE_ID"
-          printf '::add-mask::%s\\n' "$OTP_CODE"
+          printf '::add-mask::%s\n' "$DELIVERY_API_KEY"
+          printf '::add-mask::%s\n' "$OTP_CODE"
           if [[ "$WORKER_URL" != https://* || -z "$CHALLENGE_ID" || ! "$OTP_CODE" =~ ^[0-9]{6}$ || -z "$DELIVERY_API_KEY" || ${#DELIVERY_API_KEY} -lt 32 ]]; then
             echo "::error::Provide an HTTPS worker_url, challenge_id, six-digit otp_code, and configured staging service key."
             exit 1
@@ -321,7 +320,7 @@ jobs:
           body_file="$RUNNER_TEMP/otp-verify-body.json"
           response_file="$RUNNER_TEMP/otp-verify-response.json"
           trap 'rm -f "$config_file" "$body_file" "$response_file"' EXIT
-          printf 'header = "X-Delivery-API-Key: %s"\\n' "$DELIVERY_API_KEY" > "$config_file"
+          printf 'header = "X-Delivery-API-Key: %s"\n' "$DELIVERY_API_KEY" > "$config_file"
           jq -n --arg challengeId "$CHALLENGE_ID" --arg code "$OTP_CODE" '{challengeId:$challengeId,code:$code}' > "$body_file"
           status="$(curl --silent --show-error --config "$config_file" --request POST "$WORKER_URL/v1/otp/verify" --header 'Content-Type: application/json' --data-binary "@$body_file" --output "$response_file" --write-out '%{http_code}')"
           if [[ "$status" != "200" ]] || [[ "$(jq -r '.verified // false' "$response_file")" != "true" ]]; then
@@ -344,8 +343,8 @@ jobs:
         run: |
           set -euo pipefail
           set +x
-          printf '::add-mask::%s\\n' "$BEARER_TOKEN"
-          if [[ "$WORKER_URL" != https://* || -z "$BEARER_TOKEN" || "$BEARER_TOKEN" == *$'\\n'* || "$BEARER_TOKEN" == *$'\\r'* ]]; then
+          printf '::add-mask::%s\n' "$BEARER_TOKEN"
+          if [[ "$WORKER_URL" != https://* || -z "$BEARER_TOKEN" || "$BEARER_TOKEN" == *$'\n'* || "$BEARER_TOKEN" == *$'\\r'* ]]; then
             echo "::error::Provide an HTTPS worker_url and a single-line short-lived bearer_token."
             exit 1
           fi
