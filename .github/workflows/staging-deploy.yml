@@ -12,8 +12,27 @@ on:
           - migrate
           - deploy
           - smoke
+          - live-otp-issue
+          - live-otp-verify
+          - live-auth-verify
       worker_url:
-        description: "Staging Worker URL (required only for smoke)"
+        description: "Staging Worker URL (required for smoke and live checks)"
+        required: false
+        type: string
+      test_email:
+        description: "Controlled staging inbox address (live-otp-issue only)"
+        required: false
+        type: string
+      challenge_id:
+        description: "Challenge ID from live-otp-issue (live-otp-verify only)"
+        required: false
+        type: string
+      otp_code:
+        description: "Six-digit OTP (live-otp-verify only; masked in logs)"
+        required: false
+        type: string
+      bearer_token:
+        description: "Short-lived Logto access token (live-auth-verify only; masked in logs)"
         required: false
         type: string
 
@@ -43,7 +62,7 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Check Cloudflare credentials
-        if: inputs.operation != 'smoke'
+        if: inputs.operation == 'provision' || inputs.operation == 'migrate' || inputs.operation == 'deploy'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -237,3 +256,115 @@ jobs:
           expect_status 422 -X POST "$WORKER_URL/v1/email/send" -H "X-Delivery-API-Key: $DELIVERY_API_KEY" -H 'Content-Type: application/json' --data '{}'
           expect_status 422 -X POST "$WORKER_URL/v1/otp/issue" -H "X-Delivery-API-Key: $DELIVERY_API_KEY" -H 'Content-Type: application/json' --data '{}'
           echo "Staging health and email/OTP service-key guard checks passed." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Live staging OTP issue and delivery
+        if: inputs.operation == 'live-otp-issue'
+        env:
+          WORKER_URL: ${{ inputs.worker_url }}
+          TEST_EMAIL: ${{ inputs.test_email }}
+          DELIVERY_API_KEY: ${{ secrets.STAGING_DELIVERY_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          printf '::add-mask::%s\n' "$DELIVERY_API_KEY"
+          printf '::add-mask::%s\n' "$TEST_EMAIL"
+          if [[ "$WORKER_URL" != https://* || -z "$TEST_EMAIL" || -z "$DELIVERY_API_KEY" || ${#DELIVERY_API_KEY} -lt 32 ]]; then
+            echo "::error::Provide an HTTPS worker_url, test_email, and configured STAGING_DELIVERY_API_KEY."
+            exit 1
+          fi
+          umask 077
+          config_file="$RUNNER_TEMP/otp-issue-curl.conf"
+          body_file="$RUNNER_TEMP/otp-issue-body.json"
+          response_file="$RUNNER_TEMP/otp-issue-response.json"
+          trap 'rm -f "$config_file" "$body_file" "$response_file"' EXIT
+          jq -nr --arg header "X-Delivery-API-Key: $DELIVERY_API_KEY" '"header = " + ($header | @json)' > "$config_file"
+          jq -n --arg recipient "$TEST_EMAIL" --arg purpose "staging-live-test" '{recipient:$recipient,purpose:$purpose}' > "$body_file"
+          status="$(curl --silent --show-error --config "$config_file" --request POST "$WORKER_URL/v1/otp/issue" --header 'Content-Type: application/json' --data-binary "@$body_file" --output "$response_file" --write-out '%{http_code}')"
+          if [[ "$status" != "202" ]]; then
+            echo "::error::OTP issue failed (HTTP $status). Response body suppressed."
+            exit 1
+          fi
+          challenge_id="$(jq -er '.challengeId | strings | select(length > 0)' "$response_file")"
+          expires_at="$(jq -er '.expiresAt | numbers' "$response_file")"
+          {
+            echo "## Live staging OTP issue"
+            echo "- Result: accepted by delivery provider."
+            echo "- Challenge ID: `$challenge_id`"
+            echo "- Expires at (Unix): `$expires_at`"
+            echo "- Test inbox: masked in workflow logs."
+            echo "- Check the inbox for the message from the configured staging sender."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "challenge_id=$challenge_id" >> "$GITHUB_OUTPUT"
+          echo "OTP issue accepted; challenge ID is available in the job summary."
+
+      - name: Live staging OTP verify
+        if: inputs.operation == 'live-otp-verify'
+        env:
+          WORKER_URL: ${{ inputs.worker_url }}
+          CHALLENGE_ID: ${{ inputs.challenge_id }}
+          OTP_CODE: ${{ inputs.otp_code }}
+          DELIVERY_API_KEY: ${{ secrets.STAGING_DELIVERY_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          printf '::add-mask::%s\n' "$DELIVERY_API_KEY"
+          printf '::add-mask::%s\n' "$OTP_CODE"
+          if [[ "$WORKER_URL" != https://* || -z "$CHALLENGE_ID" || ! "$OTP_CODE" =~ ^[0-9]{6}$ || -z "$DELIVERY_API_KEY" || ${#DELIVERY_API_KEY} -lt 32 ]]; then
+            echo "::error::Provide an HTTPS worker_url, challenge_id, six-digit otp_code, and configured staging service key."
+            exit 1
+          fi
+          umask 077
+          config_file="$RUNNER_TEMP/otp-verify-curl.conf"
+          body_file="$RUNNER_TEMP/otp-verify-body.json"
+          response_file="$RUNNER_TEMP/otp-verify-response.json"
+          trap 'rm -f "$config_file" "$body_file" "$response_file"' EXIT
+          jq -nr --arg header "X-Delivery-API-Key: $DELIVERY_API_KEY" '"header = " + ($header | @json)' > "$config_file"
+          jq -n --arg challengeId "$CHALLENGE_ID" --arg code "$OTP_CODE" '{challengeId:$challengeId,code:$code}' > "$body_file"
+          status="$(curl --silent --show-error --config "$config_file" --request POST "$WORKER_URL/v1/otp/verify" --header 'Content-Type: application/json' --data-binary "@$body_file" --output "$response_file" --write-out '%{http_code}')"
+          if [[ "$status" != "200" ]] || [[ "$(jq -r '.verified // false' "$response_file")" != "true" ]]; then
+            echo "::error::OTP verification did not succeed (HTTP $status). Response body suppressed."
+            exit 1
+          fi
+          {
+            echo "## Live staging OTP verification"
+            echo "- Result: `verified=true` (HTTP 200)."
+            echo "- Challenge ID and OTP code: masked in workflow logs."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "OTP verification succeeded; no code or token was printed."
+
+      - name: Live staging Logto auth verify
+        if: inputs.operation == 'live-auth-verify'
+        env:
+          WORKER_URL: ${{ inputs.worker_url }}
+          BEARER_TOKEN: ${{ inputs.bearer_token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          printf '::add-mask::%s\n' "$BEARER_TOKEN"
+          if [[ "$WORKER_URL" != https://* || -z "$BEARER_TOKEN" || ! "$BEARER_TOKEN" =~ ^[A-Za-z0-9._~-]+$ ]]; then
+            echo "::error::Provide an HTTPS worker_url and a single-line short-lived bearer_token."
+            exit 1
+          fi
+          umask 077
+          config_file="$RUNNER_TEMP/auth-verify-curl.conf"
+          body_file="$RUNNER_TEMP/auth-verify-body.json"
+          response_file="$RUNNER_TEMP/auth-verify-response.json"
+          trap 'rm -f "$config_file" "$body_file" "$response_file"' EXIT
+          jq -nr --arg header "Authorization: Bearer $BEARER_TOKEN" '"header = " + ($header | @json)' > "$config_file"
+          printf '{}' > "$body_file"
+          status="$(curl --silent --show-error --config "$config_file" --request POST "$WORKER_URL/v1/auth/verify" --header 'Content-Type: application/json' --data-binary "@$body_file" --output "$response_file" --write-out '%{http_code}')"
+          if [[ "$status" != "200" ]] || [[ "$(jq -r '.authenticated // false' "$response_file")" != "true" ]]; then
+            echo "::error::Logto auth verification failed (HTTP $status). Response body suppressed."
+            exit 1
+          fi
+          linked="$(jq -r '.linkedIdentity // false' "$response_file")"
+          {
+            echo "## Live staging Logto auth verification"
+            echo "- Result: `authenticated=true` (HTTP 200)."
+            echo "- Identity link present: `$linked`."
+            echo "- Bearer token: masked in workflow logs."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Logto access token accepted; token value was not printed."
