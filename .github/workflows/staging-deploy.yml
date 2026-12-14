@@ -48,7 +48,39 @@ jobs:
     name: Staging ${{ inputs.operation }}
     runs-on: ubuntu-latest
     environment: staging
+    env:
+      # Job-level only: avoid step-level environment diagnostics exposing the dispatch inbox input.
+      TEST_EMAIL_INPUT: ${{ inputs.test_email }}
     steps:
+      - name: Mask controlled staging inbox input
+        if: inputs.operation == 'live-otp-issue'
+        shell: bash
+        run: |
+          set +x
+          if [[ -n "${TEST_EMAIL_INPUT:-}" ]]; then
+            printf '::add-mask::%s\n' "$TEST_EMAIL_INPUT_INPUT"
+          fi
+
+      - name: Normalize and validate staging Worker URL
+        id: normalized-worker-url
+        if: inputs.operation == 'smoke' || inputs.operation == 'live-otp-issue' || inputs.operation == 'live-otp-verify' || inputs.operation == 'live-auth-verify'
+        env:
+          WORKER_URL_INPUT: ${{ inputs.worker_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          value="$WORKER_URL_INPUT"
+          # Accept a plain URL or a Markdown link copied from the ChatGPT interface.
+          if [[ "$value" =~ ^\[([^]]+)\]\((https://[^)]+)\)$ ]]; then
+            value="${BASH_REMATCH[2]}"
+          fi
+          value="${value%/}"
+          if [[ ! "$value" =~ ^https://[A-Za-z0-9.-]+\.workers\.dev$ ]]; then
+            echo "::error::Provide the staging Worker HTTPS URL (a workers.dev hostname)."
+            exit 1
+          fi
+          printf 'worker_url=%s\n' "$value" >> "$GITHUB_OUTPUT"
+
       - name: Check out repository
         uses: actions/checkout@v4
 
@@ -219,7 +251,7 @@ jobs:
       - name: Verify staging health and service-key guards
         if: inputs.operation == 'smoke'
         env:
-          WORKER_URL: ${{ inputs.worker_url }}
+          WORKER_URL: ${{ steps.normalized-worker-url.outputs.worker_url }}
           DELIVERY_API_KEY: ${{ secrets.STAGING_DELIVERY_API_KEY }}
         shell: bash
         run: |
@@ -260,16 +292,14 @@ jobs:
       - name: Live staging OTP issue and delivery
         if: inputs.operation == 'live-otp-issue'
         env:
-          WORKER_URL: ${{ inputs.worker_url }}
-          TEST_EMAIL: ${{ inputs.test_email }}
+          WORKER_URL: ${{ steps.normalized-worker-url.outputs.worker_url }}
           DELIVERY_API_KEY: ${{ secrets.STAGING_DELIVERY_API_KEY }}
         shell: bash
         run: |
           set -euo pipefail
           set +x
           printf '::add-mask::%s\n' "$DELIVERY_API_KEY"
-          printf '::add-mask::%s\n' "$TEST_EMAIL"
-          if [[ "$WORKER_URL" != https://* || -z "$TEST_EMAIL" || -z "$DELIVERY_API_KEY" || ${#DELIVERY_API_KEY} -lt 32 ]]; then
+          if [[ "$WORKER_URL" != https://* || -z "$TEST_EMAIL_INPUT" || -z "$DELIVERY_API_KEY" || ${#DELIVERY_API_KEY} -lt 32 ]]; then
             echo "::error::Provide an HTTPS worker_url, test_email, and configured STAGING_DELIVERY_API_KEY."
             exit 1
           fi
@@ -279,7 +309,7 @@ jobs:
           response_file="$RUNNER_TEMP/otp-issue-response.json"
           trap 'rm -f "$config_file" "$body_file" "$response_file"' EXIT
           jq -nr --arg header "X-Delivery-API-Key: $DELIVERY_API_KEY" '"header = " + ($header | @json)' > "$config_file"
-          jq -n --arg recipient "$TEST_EMAIL" --arg purpose "staging-live-test" '{recipient:$recipient,purpose:$purpose}' > "$body_file"
+          jq -n --arg recipient "$TEST_EMAIL_INPUT" --arg purpose "staging-live-test" '{recipient:$recipient,purpose:$purpose}' > "$body_file"
           status="$(curl --silent --show-error --config "$config_file" --request POST "$WORKER_URL/v1/otp/issue" --header 'Content-Type: application/json' --data-binary "@$body_file" --output "$response_file" --write-out '%{http_code}')"
           if [[ "$status" != "202" ]]; then
             echo "::error::OTP issue failed (HTTP $status). Response body suppressed."
@@ -301,7 +331,7 @@ jobs:
       - name: Live staging OTP verify
         if: inputs.operation == 'live-otp-verify'
         env:
-          WORKER_URL: ${{ inputs.worker_url }}
+          WORKER_URL: ${{ steps.normalized-worker-url.outputs.worker_url }}
           CHALLENGE_ID: ${{ inputs.challenge_id }}
           OTP_CODE: ${{ inputs.otp_code }}
           DELIVERY_API_KEY: ${{ secrets.STAGING_DELIVERY_API_KEY }}
@@ -337,7 +367,7 @@ jobs:
       - name: Live staging Logto auth verify
         if: inputs.operation == 'live-auth-verify'
         env:
-          WORKER_URL: ${{ inputs.worker_url }}
+          WORKER_URL: ${{ steps.normalized-worker-url.outputs.worker_url }}
           BEARER_TOKEN: ${{ inputs.bearer_token }}
         shell: bash
         run: |
