@@ -23,9 +23,9 @@ interface ProviderAttempt {
 
 function parseMailbox(value: string): { name?: string; email: string } {
   const input = value.trim();
-  const match = /^(?:"?([^"<]*)"?\s*)?<([^<>]+)>$/.exec(input);
+  const match = /^(?:"?([^"<]*)"?\\s*)?<([^<>]+)>$/.exec(input);
   const email = (match?.[2] ?? input).trim();
-  if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email)) {
+  if (!/^[^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+$/.test(email)) {
     throw new Error("invalid_mailbox");
   }
   const name = match?.[1]?.trim();
@@ -45,6 +45,19 @@ function shouldFailover(status: number | null, networkFailure: boolean): boolean
   if (networkFailure || status === null) return true;
   return status === 401 || status === 402 || status === 408 ||
     status === 429 || status >= 500;
+}
+
+/**
+ * Convert fetch exceptions into a small, safe classification.
+ * Never persist exception messages, stacks, request data, or credentials.
+ */
+function classifyFetchError(error: unknown): string {
+  if (typeof error === "object" && error !== null && "name" in error) {
+    const name = (error as { name?: unknown }).name;
+    if (name === "TimeoutError") return "timeout";
+    if (name === "AbortError") return "aborted";
+  }
+  return "network_error";
 }
 
 export class ResendBrevoEmailRouter implements EmailRouter {
@@ -147,8 +160,8 @@ export class ResendBrevoEmailRouter implements EmailRouter {
           });
 
       return { provider, response, errorCode: null };
-    } catch {
-      return { provider, response: null, errorCode: "network_or_timeout" };
+    } catch (error) {
+      return { provider, response: null, errorCode: classifyFetchError(error) };
     }
   }
 
